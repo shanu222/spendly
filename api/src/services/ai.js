@@ -4,12 +4,26 @@
  * AI_PROVIDER=mock returns fixed data (for local testing only).
  */
 import { query } from "../db.js";
+import { getSettings } from "./settings.js";
 
-const PROVIDER = (process.env.AI_PROVIDER || (process.env.OPENAI_API_KEY && !process.env.ANTHROPIC_API_KEY ? "openai" : "anthropic")).toLowerCase();
-const KEY = PROVIDER === "openai" ? process.env.OPENAI_API_KEY : process.env.ANTHROPIC_API_KEY;
-const MODEL = process.env.AI_MODEL || (PROVIDER === "openai" ? "gpt-4o-mini" : "claude-sonnet-5-5");
+const DEFAULT_MODEL = { anthropic: "claude-sonnet-5-5", openai: "gpt-4o-mini" };
 
-export const aiEnabled = PROVIDER === "mock" || Boolean(KEY);
+/** Current AI setup: admin settings first, then Railway variables. */
+export async function aiConfig() {
+  const s = await getSettings();
+  const anthropicKey = s.anthropic_key || process.env.ANTHROPIC_API_KEY || "";
+  const openaiKey = s.openai_key || process.env.OPENAI_API_KEY || "";
+  let provider = (s.ai_provider || process.env.AI_PROVIDER || "").toLowerCase();
+  if (!["anthropic", "openai", "mock"].includes(provider)) provider = openaiKey && !anthropicKey ? "openai" : "anthropic";
+  const key = provider === "openai" ? openaiKey : provider === "anthropic" ? anthropicKey : "";
+  const model = s.ai_model || process.env.AI_MODEL || DEFAULT_MODEL[provider] || "";
+  return {
+    provider, key, model, anthropicKey, openaiKey,
+    enabled: provider === "mock" || Boolean(key),
+    source: { anthropic: s.anthropic_key ? "admin" : process.env.ANTHROPIC_API_KEY ? "railway" : null, openai: s.openai_key ? "admin" : process.env.OPENAI_API_KEY ? "railway" : null },
+  };
+}
+export const isAiEnabled = async () => (await aiConfig()).enabled;
 
 async function log(userId, feature, usage, ok) {
   try {
@@ -19,8 +33,9 @@ async function log(userId, feature, usage, ok) {
   }
 }
 
-async function call({ system, text, image, maxTokens = 1200 }) {
-  if (PROVIDER === "anthropic") {
+async function call({ system, text, image, maxTokens = 1200 }, cfgOverride) {
+  const { provider, key: KEY, model: MODEL } = cfgOverride || (await aiConfig());
+  if (provider === "anthropic") {
     const content = [];
     if (image) content.push({ type: "image", source: { type: "base64", media_type: image.mime, data: image.base64 } });
     content.push({ type: "text", text });
@@ -59,7 +74,7 @@ Rules: amounts are plain numbers in the receipt's currency (no symbols, no thous
 "category" must be exactly one of the categories given. Confidence values are 0 to 1. If the image is not a receipt or payment, set total to null and explain in notes.`;
 
 export async function readReceipt({ userId, image, categories, currency, today }) {
-  if (PROVIDER === "mock") {
+  if ((await aiConfig()).provider === "mock") {
     return {
       merchant: "Metro Cash & Carry",
       date: today,
@@ -97,7 +112,7 @@ export async function readReceipt({ userId, image, categories, currency, today }
 
 /** Writes a short monthly summary and tips from figures computed by the API (the AI never does the maths). */
 export async function writeInsights({ userId, facts }) {
-  if (PROVIDER === "mock") return null;
+  if ((await aiConfig()).provider === "mock") return null;
   try {
     const out = await call({
       system:
@@ -116,7 +131,7 @@ export async function writeInsights({ userId, facts }) {
 
 /** Answers a question about the user's own spending from a compact data snapshot. */
 export async function askSpendly({ userId, question, facts }) {
-  if (PROVIDER === "mock") return `Based on your data, here's what I found about "${question}": you've spent ${facts.thisMonth?.spent} this month.`;
+  if ((await aiConfig()).provider === "mock") return `Based on your data, here's what I found about "${question}": you've spent ${facts.thisMonth?.spent} this month.`;
   const out = await call({
     system:
       "You are Spendly, a money assistant. Answer the user's question using ONLY the data provided. Quote amounts exactly as given. If the data doesn't contain the answer, say what you can tell and what's missing. Keep answers under 120 words. Give general guidance only, not regulated financial advice.",
@@ -125,4 +140,12 @@ export async function askSpendly({ userId, question, facts }) {
   });
   await log(userId, "chat", out.usage, true);
   return out.text.trim();
+}
+
+/** Sends a tiny request to check that a key and model work. */
+export async function testAi(cfg) {
+  if (cfg.provider === "mock") return "Test mode: no real AI is called.";
+  if (!cfg.key) throw new Error(`No ${cfg.provider === "openai" ? "OpenAI" : "Anthropic"} key is set.`);
+  const out = await call({ system: "Reply with the single word OK.", text: "Say OK.", maxTokens: 10 }, cfg);
+  return out.text.trim() || "OK";
 }

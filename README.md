@@ -20,7 +20,7 @@ and get plain-language advice on where to save.
 - Insights: monthly summary, category and 6-month charts, top shops, biggest expenses, saving tips, “Ask Spendly” chat
 - Budgets per category, savings goals with monthly plan, bills and subscriptions with “mark as paid”
 - Settings: profile, currency, income, custom categories, password, export, delete account
-- Admin page (users, receipts, AI usage) for emails in `ADMIN_EMAILS`
+- Private admin panel at `/admin` (not linked anywhere): usage overview, suspend or delete users, set AI provider, keys and model, test the AI connection
 - Installable on phones (PWA). Money is stored as integers in minor units.
 
 ## Run locally
@@ -43,7 +43,7 @@ Tests: `cd api && npm test`.
 **Railway (API)**
 1. New project → Deploy from GitHub → this repo. Settings → Root Directory: `api`.
 2. Add a PostgreSQL database to the project.
-3. Variables: see `api/.env.example` (`DATABASE_URL`, `JWT_SECRET`, `ALLOWED_ORIGINS`, `PUBLIC_API_URL`, `ANTHROPIC_API_KEY`, optional R2 and `ADMIN_EMAILS`).
+3. Variables: see `api/.env.example` (`DATABASE_URL`, `JWT_SECRET`, `ALLOWED_ORIGINS`, `PUBLIC_API_URL`, `ADMIN_EMAIL`, `ADMIN_PASSWORD`, R2). AI keys are added from the admin panel.
 4. Settings → Networking → Generate Domain. Check `https://<domain>/health`.
 
 **Vercel (web)**

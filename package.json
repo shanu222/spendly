@@ -1,0 +1,10 @@
+{
+  "name": "spendly",
+  "private": true,
+  "description": "Spendly monorepo. Railway: Root Directory = api. Vercel: Root Directory = web. The scripts below are a fallback if Railway builds from the repo root.",
+  "scripts": {
+    "build": "npm --prefix api ci --omit=dev",
+    "start": "npm --prefix api start"
+  },
+  "engines": { "node": ">=20" }
+}

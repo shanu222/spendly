@@ -48,8 +48,8 @@ export default function App() {
         <Route path="goals" element={<Goals />} />
         <Route path="bills" element={<Bills />} />
         <Route path="settings" element={<Settings />} />
-        <Route path="admin" element={<Admin />} />
       </Route>
+      <Route path="/admin" element={<Admin />} />
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>
   );

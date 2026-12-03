@@ -1,4 +1,4 @@
-import { BarChart3, CalendarClock, Home, LogOut, Plus, ReceiptText, Settings, ShieldCheck, Target, Wallet } from "lucide-react";
+import { BarChart3, CalendarClock, Home, LogOut, Plus, ReceiptText, Settings, Target, Wallet } from "lucide-react";
 import { createContext, useCallback, useContext, useState } from "react";
 import { NavLink, Outlet, useNavigate } from "react-router-dom";
 import { useSession } from "../lib/session";
@@ -38,11 +38,6 @@ export default function AppShell() {
                 <Icon size={19} /> {label}
               </NavLink>
             ))}
-            {user?.isAdmin && (
-              <NavLink to="/app/admin" className={({ isActive }) => `flex items-center gap-3 rounded-xl px-3 py-2.5 text-[14.5px] font-medium ${isActive ? "bg-brand-50 text-brand-800" : "text-ink-2 hover:bg-paper"}`}>
-                <ShieldCheck size={19} /> Admin
-              </NavLink>
-            )}
           </nav>
           <div className="mt-auto flex items-center gap-3 rounded-xl border border-line p-3">
             <span className="grid h-9 w-9 place-items-center rounded-full bg-brand-100 text-sm font-bold text-brand-800">{(user?.name || "?").slice(0, 1).toUpperCase()}</span>

@@ -12,9 +12,9 @@ export class ApiError extends Error {
   constructor(message, status) { super(message); this.status = status; }
 }
 
-export async function api(path, { method = "GET", body, form, raw } = {}) {
+export async function api(path, { method = "GET", body, form, raw, token: tokenOverride } = {}) {
   const headers = {};
-  const token = getToken();
+  const token = tokenOverride ?? getToken();
   if (token) headers.Authorization = `Bearer ${token}`;
   if (body !== undefined) headers["Content-Type"] = "application/json";
   let res;
@@ -26,7 +26,7 @@ export async function api(path, { method = "GET", body, form, raw } = {}) {
   if (raw) return res;
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
-    if (res.status === 401 && token) { setToken(null); window.dispatchEvent(new Event("spendly:logout")); }
+    if (res.status === 401 && token && tokenOverride === undefined) { setToken(null); window.dispatchEvent(new Event("spendly:logout")); }
     throw new ApiError(data.error || "Something went wrong.", res.status);
   }
   return data;

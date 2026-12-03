@@ -3,8 +3,9 @@ import cors from "cors";
 import multer from "multer";
 import bcrypt from "bcryptjs";
 import { migrate, pool, query, seedCategories } from "./db.js";
-import { limit, requireAdmin, requireUser, signFile, signUser, verifyFile } from "./auth.js";
-import { aiEnabled, askSpendly, readReceipt, writeInsights } from "./services/ai.js";
+import { adminConfigured, checkAdmin, limit, requireAdmin, requireUser, signAdmin, signFile, signUser, verifyFile } from "./auth.js";
+import { aiConfig, askSpendly, isAiEnabled, readReceipt, testAi, writeInsights } from "./services/ai.js";
+import { mask, saveSettings } from "./services/settings.js";
 import { deleteUserFiles, r2Enabled, readFile, saveFile } from "./services/storage.js";
 import { currentMonth, goalMonthly, monthBounds, monthSummary, nextDueDate, pct, prevMonth, ruleTips } from "./services/calc.js";
 
@@ -44,7 +45,7 @@ async function getUser(id) {
   const { rows } = await query("SELECT id, name, email, currency, monthly_income, onboarded, created_at FROM users WHERE id = $1", [id]);
   return rows[0] || null;
 }
-const publicUser = (u) => u && { id: u.id, name: u.name, email: u.email, currency: u.currency, monthlyIncome: Number(u.monthly_income), onboarded: u.onboarded, createdAt: u.created_at, isAdmin: (process.env.ADMIN_EMAILS || "").toLowerCase().split(",").map((s) => s.trim()).includes(u.email.toLowerCase()) };
+const publicUser = (u) => u && { id: u.id, name: u.name, email: u.email, currency: u.currency, monthlyIncome: Number(u.monthly_income), onboarded: u.onboarded, createdAt: u.created_at };
 const expenseOut = (req, e) => ({
   id: e.id, amount: Number(e.amount), date: e.date instanceof Date ? e.date.toISOString().slice(0, 10) : e.date, merchant: e.merchant, note: e.note,
   categoryId: e.category_id, paymentMethod: e.payment_method, source: e.source, items: e.items || [], receiptUrl: fileUrl(req, e.user_id, e.file_id), billId: e.bill_id,
@@ -54,7 +55,7 @@ const expenseOut = (req, e) => ({
 app.get("/", (req, res) => res.json({ service: "Spendly API", ok: true }));
 app.get("/health", wrap(async (req, res) => {
   await query("SELECT 1");
-  res.json({ status: "ok", ai: aiEnabled, storage: r2Enabled ? "r2" : "database" });
+  res.json({ status: "ok", ai: await isAiEnabled(), storage: r2Enabled ? "r2" : "database" });
 }));
 
 // ---------------- auth ----------------
@@ -86,13 +87,14 @@ app.post("/auth/login", limit("login", 12, 15 * 60 * 1000), wrap(async (req, res
   const email = String(req.body?.email || "").trim().toLowerCase();
   const { rows } = await query("SELECT * FROM users WHERE email = $1", [email]);
   if (!rows.length || !(await bcrypt.compare(String(req.body?.password || ""), rows[0].password_hash))) return bad(res, "Email or password is incorrect.", 401);
+  if (rows[0].disabled) return bad(res, "This account has been suspended. Please contact support.", 403);
   res.json({ token: signUser(rows[0]), user: publicUser(rows[0]) });
 }));
 
 app.get("/me", requireUser, wrap(async (req, res) => {
   const u = await getUser(req.userId);
   if (!u) return bad(res, "Account not found.", 401);
-  res.json({ user: publicUser(u), features: { ai: aiEnabled } });
+  res.json({ user: publicUser(u), features: { ai: await isAiEnabled() } });
 }));
 
 app.patch("/me", requireUser, wrap(async (req, res) => {
@@ -238,7 +240,7 @@ app.post("/receipts", requireUser, limit("receipt", 40, 60 * 60 * 1000), upload.
   const fileId = await saveFile(req.userId, req.file.buffer, req.file.mimetype);
   const u = await getUser(req.userId);
   const cats = (await query("SELECT id, name FROM categories WHERE user_id = $1 AND NOT archived ORDER BY sort, id", [req.userId])).rows;
-  if (!aiEnabled) return res.json({ fileId, receiptUrl: fileUrl(req, req.userId, fileId), draft: null, message: "Automatic reading isn't switched on yet. Please fill in the details." });
+  if (!(await isAiEnabled())) return res.json({ fileId, receiptUrl: fileUrl(req, req.userId, fileId), draft: null, message: "Automatic reading isn't switched on yet. Please fill in the details." });
   let ai = null;
   try {
     ai = await readReceipt({ userId: req.userId, image: { mime: req.file.mimetype, base64: req.file.buffer.toString("base64") }, categories: cats.map((c) => c.name), currency: u.currency, today: today() });
@@ -454,6 +456,7 @@ app.get("/insights", requireUser, wrap(async (req, res) => {
     ruleTips: tips.map((t) => t.body),
   };
   let ai = null;
+  const aiEnabled = await isAiEnabled();
   const key = `${req.userId}:${month}:${o.summary.spent}:${o.categories.length}`;
   if (aiEnabled && o.summary.spent > 0) {
     ai = insightCache.get(key) || (await writeInsights({ userId: req.userId, facts }));
@@ -470,7 +473,7 @@ app.get("/insights", requireUser, wrap(async (req, res) => {
 app.post("/chat", requireUser, limit("chat", 30, 60 * 60 * 1000), wrap(async (req, res) => {
   const q = String(req.body?.question || "").trim().slice(0, 400);
   if (!q) return bad(res, "Ask a question.");
-  if (!aiEnabled) return res.json({ answer: "Ask Spendly isn't switched on yet. Your insights page has your full monthly breakdown." });
+  if (!(await isAiEnabled())) return res.json({ answer: "Ask Spendly isn't switched on yet. Your insights page has your full monthly breakdown." });
   const month = currentMonth();
   const [o, p] = await Promise.all([buildOverview(req.userId, month), buildOverview(req.userId, prevMonth(month))]);
   const cur = o.user.currency;
@@ -489,15 +492,97 @@ app.post("/chat", requireUser, limit("chat", 30, 60 * 60 * 1000), wrap(async (re
 }));
 
 // ---------------- admin ----------------
-app.get("/admin/stats", requireUser, requireAdmin, wrap(async (req, res) => {
-  const [users, exp, rec, ai, signups] = await Promise.all([
-    query("SELECT COUNT(*)::int AS n, COUNT(*) FILTER (WHERE created_at > now() - interval '7 days')::int AS week FROM users"),
+// Separate login; there is no link to it in the app. Open /admin on the web app directly.
+app.post("/admin/login", limit("admin-login", 6, 15 * 60 * 1000), wrap(async (req, res) => {
+  if (!adminConfigured) return bad(res, "Admin access isn't set up on the server.", 503);
+  if (!checkAdmin(req.body?.email, req.body?.password)) return bad(res, "Email or password is incorrect.", 401);
+  res.json({ token: signAdmin() });
+}));
+
+app.get("/admin/stats", requireAdmin, wrap(async (req, res) => {
+  const [users, exp, rec, ai, files, daily] = await Promise.all([
+    query("SELECT COUNT(*)::int AS n, COUNT(*) FILTER (WHERE created_at > now() - interval '7 days')::int AS week, COUNT(*) FILTER (WHERE last_seen > now() - interval '7 days')::int AS active, COUNT(*) FILTER (WHERE disabled)::int AS disabled FROM users"),
     query("SELECT COUNT(*)::int AS n FROM expenses"),
     query("SELECT COUNT(*)::int AS n FROM expenses WHERE source = 'receipt'"),
-    query("SELECT feature, COUNT(*)::int AS calls, SUM(tokens_in)::int AS tin, SUM(tokens_out)::int AS tout, COUNT(*) FILTER (WHERE NOT ok)::int AS failed FROM ai_usage WHERE created_at > now() - interval '30 days' GROUP BY feature"),
-    query("SELECT id, name, email, created_at FROM users ORDER BY created_at DESC LIMIT 20"),
+    query("SELECT feature, COUNT(*)::int AS calls, COALESCE(SUM(tokens_in),0)::int AS tin, COALESCE(SUM(tokens_out),0)::int AS tout, COUNT(*) FILTER (WHERE NOT ok)::int AS failed FROM ai_usage WHERE created_at > now() - interval '30 days' GROUP BY feature ORDER BY feature"),
+    query("SELECT COUNT(*)::int AS n, COALESCE(SUM(size),0)::bigint AS bytes FROM files"),
+    query("SELECT to_char(d, 'YYYY-MM-DD') AS day, (SELECT COUNT(*)::int FROM users WHERE created_at::date = d) AS signups FROM generate_series(current_date - 13, current_date, interval '1 day') d"),
   ]);
-  res.json({ users: users.rows[0], expenses: exp.rows[0].n, receipts: rec.rows[0].n, ai: ai.rows, latestUsers: signups.rows });
+  const cfg = await aiConfig();
+  res.json({
+    users: users.rows[0], expenses: exp.rows[0].n, receipts: rec.rows[0].n, ai: ai.rows,
+    files: { count: files.rows[0].n, bytes: Number(files.rows[0].bytes) }, signups: daily.rows,
+    system: { ai: cfg.enabled, provider: cfg.provider, model: cfg.model, storage: r2Enabled ? "Cloudflare R2" : "Database" },
+  });
+}));
+
+app.get("/admin/users", requireAdmin, wrap(async (req, res) => {
+  const q = String(req.query.q || "").trim().toLowerCase();
+  const page = Math.max(1, Number(req.query.page) || 1);
+  const size = 25;
+  const where = q ? "WHERE lower(u.email) LIKE $1 OR lower(u.name) LIKE $1" : "";
+  const args = q ? [`%${q}%`] : [];
+  const [list, count] = await Promise.all([
+    query(
+      `SELECT u.id, u.name, u.email, u.currency, u.created_at, u.last_seen, u.disabled, u.onboarded,
+        (SELECT COUNT(*)::int FROM expenses e WHERE e.user_id = u.id) AS expenses,
+        (SELECT COUNT(*)::int FROM files f WHERE f.user_id = u.id) AS receipts
+       FROM users u ${where} ORDER BY u.created_at DESC LIMIT ${size} OFFSET ${(page - 1) * size}`,
+      args
+    ),
+    query(`SELECT COUNT(*)::int AS n FROM users u ${where}`, args),
+  ]);
+  res.json({ users: list.rows, total: count.rows[0].n, page, pages: Math.max(1, Math.ceil(count.rows[0].n / size)) });
+}));
+
+app.patch("/admin/users/:id", requireAdmin, wrap(async (req, res) => {
+  const id = Number(req.params.id);
+  if (typeof req.body?.disabled !== "boolean") return bad(res, "Nothing to change.");
+  const { rowCount } = await query("UPDATE users SET disabled = $2 WHERE id = $1", [id, req.body.disabled]);
+  if (!rowCount) return bad(res, "User not found.", 404);
+  res.json({ ok: true });
+}));
+
+app.delete("/admin/users/:id", requireAdmin, wrap(async (req, res) => {
+  const id = Number(req.params.id);
+  await deleteUserFiles(id);
+  const { rowCount } = await query("DELETE FROM users WHERE id = $1", [id]);
+  if (!rowCount) return bad(res, "User not found.", 404);
+  res.json({ ok: true });
+}));
+
+app.delete("/admin/usage", requireAdmin, wrap(async (req, res) => {
+  await query("DELETE FROM ai_usage WHERE created_at < now() - interval '90 days'");
+  res.json({ ok: true });
+}));
+
+const settingsOut = async () => {
+  const c = await aiConfig();
+  return {
+    provider: c.provider, model: c.model, enabled: c.enabled,
+    anthropicKey: mask(c.anthropicKey), openaiKey: mask(c.openaiKey), source: c.source,
+  };
+};
+app.get("/admin/settings", requireAdmin, wrap(async (req, res) => res.json(await settingsOut())));
+
+app.put("/admin/settings", requireAdmin, wrap(async (req, res) => {
+  const b = req.body || {};
+  const provider = b.provider === undefined ? undefined : String(b.provider || "").toLowerCase();
+  if (provider && !["anthropic", "openai"].includes(provider)) return bad(res, "Choose Anthropic or OpenAI.");
+  const values = { ai_provider: provider, ai_model: b.model === undefined ? undefined : String(b.model || "").slice(0, 100) };
+  if (b.anthropicKey !== undefined) values.anthropic_key = b.anthropicKey ? String(b.anthropicKey).slice(0, 300) : null;
+  if (b.openaiKey !== undefined) values.openai_key = b.openaiKey ? String(b.openaiKey).slice(0, 300) : null;
+  await saveSettings(values);
+  res.json(await settingsOut());
+}));
+
+app.post("/admin/settings/test", requireAdmin, limit("admin-test", 10, 10 * 60 * 1000), wrap(async (req, res) => {
+  try {
+    const reply = await testAi(await aiConfig());
+    res.json({ ok: true, message: `Connected. The AI replied: "${reply.slice(0, 40)}"` });
+  } catch (e) {
+    res.json({ ok: false, message: e.message });
+  }
 }));
 
 app.use((req, res) => res.status(404).json({ error: "Not found" }));
@@ -510,7 +595,7 @@ app.use((err, req, res, next) => {
 
 const PORT = Number(process.env.PORT) || 8080;
 migrate()
-  .then(() => app.listen(PORT, "0.0.0.0", () => console.log(`Spendly API on ${PORT} · AI ${aiEnabled ? "on" : "off"} · storage ${r2Enabled ? "Cloudflare R2" : "database"}`)))
+  .then(() => app.listen(PORT, "0.0.0.0", () => console.log(`Spendly API on ${PORT} · admin ${adminConfigured ? "on" : "off (set ADMIN_EMAIL and ADMIN_PASSWORD)"} · storage ${r2Enabled ? "Cloudflare R2" : "database"}`)))
   .catch((e) => {
     console.error("Database setup failed:", e.message);
     process.exit(1);

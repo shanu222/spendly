@@ -1,4 +1,6 @@
+import crypto from "node:crypto";
 import jwt from "jsonwebtoken";
+import { query } from "./db.js";
 
 const SECRET = process.env.JWT_SECRET;
 
@@ -6,25 +8,57 @@ export const signUser = (user) => jwt.sign({ sub: user.id, email: user.email }, 
 export const signFile = (userId, fileId) => jwt.sign({ sub: userId, f: fileId }, SECRET, { expiresIn: "2h" });
 export const verifyFile = (token) => jwt.verify(token, SECRET);
 
-export function requireUser(req, res, next) {
+export async function requireUser(req, res, next) {
   const h = req.get("authorization") || "";
   const token = h.startsWith("Bearer ") ? h.slice(7) : null;
   if (!token) return res.status(401).json({ error: "Please sign in." });
+  let p;
   try {
-    const p = jwt.verify(token, SECRET);
-    if (!p.sub || p.f) throw new Error("bad token");
-    req.userId = p.sub;
-    req.userEmail = p.email;
-    return next();
+    p = jwt.verify(token, SECRET);
+    if (!p.sub || p.f || p.adm) throw new Error("bad token");
   } catch {
     return res.status(401).json({ error: "Your session has expired. Please sign in again." });
   }
+  try {
+    const { rows } = await query("UPDATE users SET last_seen = now() WHERE id = $1 RETURNING disabled", [p.sub]);
+    if (!rows.length) return res.status(401).json({ error: "This account no longer exists." });
+    if (rows[0].disabled) return res.status(401).json({ error: "This account has been suspended. Please contact support." });
+  } catch (e) {
+    return next(e);
+  }
+  req.userId = p.sub;
+  req.userEmail = p.email;
+  return next();
 }
 
-const ADMINS = (process.env.ADMIN_EMAILS || "").split(",").map((s) => s.trim().toLowerCase()).filter(Boolean);
+// ---- Admin: a separate login (ADMIN_EMAIL + ADMIN_PASSWORD on Railway), not tied to a user account ----
+const ADMIN_EMAIL = String(process.env.ADMIN_EMAIL || "").trim().toLowerCase();
+const ADMIN_PASSWORD = String(process.env.ADMIN_PASSWORD || "");
+export const adminConfigured = Boolean(ADMIN_EMAIL && ADMIN_PASSWORD);
+
+const same = (a, b) => {
+  const x = crypto.createHash("sha256").update(String(a)).digest();
+  const y = crypto.createHash("sha256").update(String(b)).digest();
+  return crypto.timingSafeEqual(x, y);
+};
+export function checkAdmin(email, password) {
+  if (!adminConfigured) return false;
+  const okEmail = same(String(email || "").trim().toLowerCase(), ADMIN_EMAIL);
+  const okPass = same(password || "", ADMIN_PASSWORD);
+  return okEmail && okPass;
+}
+export const signAdmin = () => jwt.sign({ adm: true, email: ADMIN_EMAIL }, SECRET, { expiresIn: "12h" });
+
 export function requireAdmin(req, res, next) {
-  if (!ADMINS.includes(String(req.userEmail || "").toLowerCase())) return res.status(403).json({ error: "Admins only." });
-  return next();
+  const h = req.get("authorization") || "";
+  const token = h.startsWith("Bearer ") ? h.slice(7) : null;
+  try {
+    const p = jwt.verify(token || "", SECRET);
+    if (!p.adm || p.email !== ADMIN_EMAIL) throw new Error("not admin");
+    return next();
+  } catch {
+    return res.status(401).json({ error: "Please sign in as admin." });
+  }
 }
 
 /** Tiny in-memory rate limiter (per IP + key). */
