@@ -1,11 +1,11 @@
 import express from "express";
 import cors from "cors";
 import multer from "multer";
-import bcrypt from "bcryptjs";
 import { migrate, pool, query, seedCategories } from "./db.js";
 import { adminConfigured, checkAdmin, limit, requireAdmin, requireUser, signAdmin, signFile, signUser, verifyFile } from "./auth.js";
 import { aiConfig, askSpendly, isAiEnabled, readReceipt, testAi, writeInsights } from "./services/ai.js";
 import { mask, saveSettings } from "./services/settings.js";
+import { firebaseEnabled, verifyIdToken } from "./services/firebase.js";
 import { deleteUserFiles, r2Enabled, readFile, saveFile } from "./services/storage.js";
 import { currentMonth, goalMonthly, monthBounds, monthSummary, nextDueDate, pct, prevMonth, ruleTips } from "./services/calc.js";
 
@@ -42,10 +42,10 @@ const merchantKey = (m) => String(m || "").toLowerCase().replace(/[^a-z0-9]+/g, 
 const fmtMoney = (minor, cur) => `${cur === "PKR" ? "Rs" : cur} ${(minor / 100).toLocaleString("en-US", { maximumFractionDigits: 0 })}`;
 
 async function getUser(id) {
-  const { rows } = await query("SELECT id, name, email, currency, monthly_income, onboarded, created_at FROM users WHERE id = $1", [id]);
+  const { rows } = await query("SELECT id, name, email, currency, monthly_income, onboarded, created_at, auth_provider FROM users WHERE id = $1", [id]);
   return rows[0] || null;
 }
-const publicUser = (u) => u && { id: u.id, name: u.name, email: u.email, currency: u.currency, monthlyIncome: Number(u.monthly_income), onboarded: u.onboarded, createdAt: u.created_at };
+const publicUser = (u) => u && { id: u.id, name: u.name, email: u.email, currency: u.currency, monthlyIncome: Number(u.monthly_income), onboarded: u.onboarded, createdAt: u.created_at, provider: u.auth_provider || "password" };
 const expenseOut = (req, e) => ({
   id: e.id, amount: Number(e.amount), date: e.date instanceof Date ? e.date.toISOString().slice(0, 10) : e.date, merchant: e.merchant, note: e.note,
   categoryId: e.category_id, paymentMethod: e.payment_method, source: e.source, items: e.items || [], receiptUrl: fileUrl(req, e.user_id, e.file_id), billId: e.bill_id,
@@ -59,36 +59,43 @@ app.get("/health", wrap(async (req, res) => {
 }));
 
 // ---------------- auth ----------------
-app.post("/auth/register", limit("register", 10, 15 * 60 * 1000), wrap(async (req, res) => {
-  const name = String(req.body?.name || "").trim().slice(0, 80);
-  const email = String(req.body?.email || "").trim().toLowerCase();
-  const password = String(req.body?.password || "");
-  if (!name) return bad(res, "Please enter your name.");
-  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return bad(res, "Please enter a valid email address.");
-  if (password.length < 8) return bad(res, "Use at least 8 characters for your password.");
-  const exists = await query("SELECT 1 FROM users WHERE email = $1", [email]);
-  if (exists.rowCount) return bad(res, "An account with this email already exists. Try signing in.", 409);
-  const client = await pool.connect();
+// Sign-in is handled by Firebase (email with verification link, or Google). The app sends the Firebase
+// ID token here once; we check it and return our own session token.
+app.post("/auth/firebase", limit("auth", 30, 15 * 60 * 1000), wrap(async (req, res) => {
+  if (!firebaseEnabled) return bad(res, "Sign-in is temporarily unavailable. Please try again later.", 503);
+  let fb;
   try {
-    await client.query("BEGIN");
-    const { rows } = await client.query("INSERT INTO users (name, email, password_hash) VALUES ($1,$2,$3) RETURNING *", [name, email, await bcrypt.hash(password, 11)]);
-    await seedCategories(rows[0].id, client);
-    await client.query("COMMIT");
-    res.status(201).json({ token: signUser(rows[0]), user: publicUser(rows[0]) });
+    fb = await verifyIdToken(req.body?.idToken);
   } catch (e) {
-    await client.query("ROLLBACK");
-    throw e;
-  } finally {
-    client.release();
+    console.warn("[auth] token rejected:", e.code || e.message);
+    return bad(res, "We couldn't confirm your sign-in. Please try again.", 401);
   }
-}));
-
-app.post("/auth/login", limit("login", 12, 15 * 60 * 1000), wrap(async (req, res) => {
-  const email = String(req.body?.email || "").trim().toLowerCase();
-  const { rows } = await query("SELECT * FROM users WHERE email = $1", [email]);
-  if (!rows.length || !(await bcrypt.compare(String(req.body?.password || ""), rows[0].password_hash))) return bad(res, "Email or password is incorrect.", 401);
+  if (!fb.emailVerified) return res.status(403).json({ error: "Please confirm your email address first.", code: "verify_email" });
+  const name = String(req.body?.name || fb.name || fb.email.split("@")[0]).trim().slice(0, 80);
+  let { rows } = await query("SELECT * FROM users WHERE firebase_uid = $1", [fb.uid]);
+  if (!rows.length) {
+    // Link an existing account with the same (verified) email, otherwise create a new one.
+    ({ rows } = await query("UPDATE users SET firebase_uid = $1, auth_provider = $2 WHERE email = $3 AND firebase_uid IS NULL RETURNING *", [fb.uid, fb.provider, fb.email]));
+  }
+  let created = false;
+  if (!rows.length) {
+    const client = await pool.connect();
+    try {
+      await client.query("BEGIN");
+      ({ rows } = await client.query("INSERT INTO users (name, email, firebase_uid, auth_provider) VALUES ($1,$2,$3,$4) RETURNING *", [name, fb.email, fb.uid, fb.provider]));
+      await seedCategories(rows[0].id, client);
+      await client.query("COMMIT");
+      created = true;
+    } catch (e) {
+      await client.query("ROLLBACK");
+      if (e.code === "23505") return bad(res, "An account with this email already exists. Please sign in.", 409);
+      throw e;
+    } finally {
+      client.release();
+    }
+  }
   if (rows[0].disabled) return bad(res, "This account has been suspended. Please contact support.", 403);
-  res.json({ token: signUser(rows[0]), user: publicUser(rows[0]) });
+  res.status(created ? 201 : 200).json({ token: signUser(rows[0]), user: publicUser(rows[0]) });
 }));
 
 app.get("/me", requireUser, wrap(async (req, res) => {
@@ -107,14 +114,6 @@ app.patch("/me", requireUser, wrap(async (req, res) => {
   if (b.onboarded !== undefined) { vals.push(Boolean(b.onboarded)); sets.push(`onboarded = $${vals.length}`); }
   if (sets.length) { vals.push(req.userId); await query(`UPDATE users SET ${sets.join(", ")} WHERE id = $${vals.length}`, vals); }
   res.json({ user: publicUser(await getUser(req.userId)) });
-}));
-
-app.post("/me/password", requireUser, wrap(async (req, res) => {
-  const { rows } = await query("SELECT password_hash FROM users WHERE id = $1", [req.userId]);
-  if (!(await bcrypt.compare(String(req.body?.current || ""), rows[0].password_hash))) return bad(res, "Your current password is incorrect.");
-  if (String(req.body?.next || "").length < 8) return bad(res, "Use at least 8 characters for your new password.");
-  await query("UPDATE users SET password_hash = $2 WHERE id = $1", [req.userId, await bcrypt.hash(String(req.body.next), 11)]);
-  res.json({ ok: true });
 }));
 
 app.delete("/me", requireUser, wrap(async (req, res) => {
@@ -240,7 +239,7 @@ app.post("/receipts", requireUser, limit("receipt", 40, 60 * 60 * 1000), upload.
   const fileId = await saveFile(req.userId, req.file.buffer, req.file.mimetype);
   const u = await getUser(req.userId);
   const cats = (await query("SELECT id, name FROM categories WHERE user_id = $1 AND NOT archived ORDER BY sort, id", [req.userId])).rows;
-  if (!(await isAiEnabled())) return res.json({ fileId, receiptUrl: fileUrl(req, req.userId, fileId), draft: null, message: "Automatic reading isn't switched on yet. Please fill in the details." });
+  if (!(await isAiEnabled())) return res.json({ fileId, receiptUrl: fileUrl(req, req.userId, fileId), draft: null, message: "We couldn't read this one automatically. Please fill in the details." });
   let ai = null;
   try {
     ai = await readReceipt({ userId: req.userId, image: { mime: req.file.mimetype, base64: req.file.buffer.toString("base64") }, categories: cats.map((c) => c.name), currency: u.currency, today: today() });
@@ -473,7 +472,7 @@ app.get("/insights", requireUser, wrap(async (req, res) => {
 app.post("/chat", requireUser, limit("chat", 30, 60 * 60 * 1000), wrap(async (req, res) => {
   const q = String(req.body?.question || "").trim().slice(0, 400);
   if (!q) return bad(res, "Ask a question.");
-  if (!(await isAiEnabled())) return res.json({ answer: "Ask Spendly isn't switched on yet. Your insights page has your full monthly breakdown." });
+  if (!(await isAiEnabled())) return res.json({ answer: "Ask Spendly is unavailable right now. Your Insights page has your full monthly breakdown." });
   const month = currentMonth();
   const [o, p] = await Promise.all([buildOverview(req.userId, month), buildOverview(req.userId, prevMonth(month))]);
   const cur = o.user.currency;
@@ -494,7 +493,7 @@ app.post("/chat", requireUser, limit("chat", 30, 60 * 60 * 1000), wrap(async (re
 // ---------------- admin ----------------
 // Separate login; there is no link to it in the app. Open /admin on the web app directly.
 app.post("/admin/login", limit("admin-login", 6, 15 * 60 * 1000), wrap(async (req, res) => {
-  if (!adminConfigured) return bad(res, "Admin access isn't set up on the server.", 503);
+  if (!adminConfigured) return bad(res, "Admin sign-in is unavailable.", 503);
   if (!checkAdmin(req.body?.email, req.body?.password)) return bad(res, "Email or password is incorrect.", 401);
   res.json({ token: signAdmin() });
 }));
@@ -595,7 +594,7 @@ app.use((err, req, res, next) => {
 
 const PORT = Number(process.env.PORT) || 8080;
 migrate()
-  .then(() => app.listen(PORT, "0.0.0.0", () => console.log(`Spendly API on ${PORT} · admin ${adminConfigured ? "on" : "off (set ADMIN_EMAIL and ADMIN_PASSWORD)"} · storage ${r2Enabled ? "Cloudflare R2" : "database"}`)))
+  .then(() => app.listen(PORT, "0.0.0.0", () => console.log(`Spendly API on ${PORT} · sign-in ${firebaseEnabled ? "on" : "off (set FIREBASE_PROJECT_ID)"} · admin ${adminConfigured ? "on" : "off (set ADMIN_EMAIL and ADMIN_PASSWORD)"} · storage ${r2Enabled ? "Cloudflare R2" : "database"}`)))
   .catch((e) => {
     console.error("Database setup failed:", e.message);
     process.exit(1);

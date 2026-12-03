@@ -11,7 +11,8 @@ and get plain-language advice on where to save.
 
 ## Features
 
-- Email sign-up, three-step onboarding (currency, income, categories, first budget)
+- Sign in with Google, or with email and password (a real confirmation email is sent before the account opens; password reset by email)
+- Three-step onboarding (currency, income, categories, first budget)
 - Add expenses by photo, PDF or screenshot (bank, card, wallet) — AI fills in amount, shop, date,
   items and category; uncertain fields are highlighted for review; duplicate and total checks
 - Learns your categories per shop
@@ -43,13 +44,17 @@ Tests: `cd api && npm test`.
 **Railway (API)**
 1. New project → Deploy from GitHub → this repo. Settings → Root Directory: `api`.
 2. Add a PostgreSQL database to the project.
-3. Variables: see `api/.env.example` (`DATABASE_URL`, `JWT_SECRET`, `ALLOWED_ORIGINS`, `PUBLIC_API_URL`, `ADMIN_EMAIL`, `ADMIN_PASSWORD`, R2). AI keys are added from the admin panel.
+3. Variables: see `api/.env.example` (`DATABASE_URL`, `JWT_SECRET`, `ALLOWED_ORIGINS`, `PUBLIC_API_URL`, `ADMIN_EMAIL`, `ADMIN_PASSWORD`, `FIREBASE_PROJECT_ID`, R2). AI keys are added from the admin panel.
 4. Settings → Networking → Generate Domain. Check `https://<domain>/health`.
 
 **Vercel (web)**
 1. New project → this repo. Root Directory: `web`. Framework: Vite.
 2. Environment variable `VITE_API_URL` = the Railway domain. Deploy.
 3. Put the Vercel URL in Railway's `ALLOWED_ORIGINS`.
+
+**Firebase Authentication**
+In the Firebase console: Authentication → Sign-in method → enable Email/Password and Google.
+Authentication → Settings → Authorized domains → add your Vercel domain.
 
 **Cloudflare R2 (optional)**
 Create a private bucket (e.g. `spendly-receipts`) and an R2 API token with Object Read & Write

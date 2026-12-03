@@ -5,6 +5,7 @@ import { Field, PageHeader } from "../components/ui";
 import { api, download } from "../lib/api";
 import { CURRENCIES, toMajor } from "../lib/format";
 import { CategoryIcon, ICONS } from "../lib/icons";
+import { auth, resetPassword } from "../lib/firebase";
 import { useSession } from "../lib/session";
 import { useToast } from "../lib/toast";
 
@@ -27,7 +28,7 @@ export default function Settings() {
   const toast = useToast();
   const navigate = useNavigate();
   const [p, setP] = useState({ name: user.name, currency: user.currency, monthlyIncome: toMajor(user.monthlyIncome) });
-  const [pw, setPw] = useState({ current: "", next: "" });
+  const [resetSent, setResetSent] = useState(false);
   const [cat, setCat] = useState({ name: "", icon: "circle", color: COLORS[0] });
 
   async function saveProfile(e) {
@@ -39,13 +40,12 @@ export default function Settings() {
       toast("Profile saved");
     } catch (x) { toast(x.message, "error"); }
   }
-  async function changePassword(e) {
-    e.preventDefault();
+  async function sendReset() {
     try {
-      await api("/me/password", { method: "POST", body: pw });
-      setPw({ current: "", next: "" });
-      toast("Password changed");
-    } catch (x) { toast(x.message, "error"); }
+      await resetPassword(user.email);
+      setResetSent(true);
+      toast("Reset link sent to your email");
+    } catch { toast("Couldn't send the email. Please try again.", "error"); }
   }
   async function addCategory(e) {
     e.preventDefault();
@@ -62,7 +62,10 @@ export default function Settings() {
   }
   async function deleteAccount() {
     if (!window.confirm("Delete your account and all your data, including receipts? This can't be undone.")) return;
-    await api("/me", { method: "DELETE" });
+    try {
+      await api("/me", { method: "DELETE" });
+    } catch { toast("Couldn't delete your account. Please try again.", "error"); return; }
+    await auth.currentUser?.delete().catch(() => {});
     signOut();
     navigate("/");
   }
@@ -106,12 +109,15 @@ export default function Settings() {
         </form>
       </Section>
 
-      <Section title="Password">
-        <form onSubmit={changePassword} className="grid gap-4 sm:grid-cols-2">
-          <Field label="Current password"><input type="password" className="input" autoComplete="current-password" value={pw.current} onChange={(e) => setPw({ ...pw, current: e.target.value })} required /></Field>
-          <Field label="New password" hint="At least 8 characters"><input type="password" className="input" autoComplete="new-password" minLength={8} value={pw.next} onChange={(e) => setPw({ ...pw, next: e.target.value })} required /></Field>
-          <div className="sm:col-span-2"><button type="submit" className="btn-ghost">Change password</button></div>
-        </form>
+      <Section title="Sign-in" text={user.provider === "google.com" ? "You sign in with your Google account." : "You sign in with your email and password."}>
+        {user.provider === "google.com" ? (
+          <p className="text-sm text-ink-2">Signed in as <b>{user.email}</b>. Manage your password in your Google account.</p>
+        ) : (
+          <div>
+            <p className="text-sm text-ink-2">To change your password, we'll email a secure link to <b>{user.email}</b>.</p>
+            <button type="button" className="btn-ghost mt-3" onClick={sendReset} disabled={resetSent}>{resetSent ? "Link sent, check your inbox" : "Email me a reset link"}</button>
+          </div>
+        )}
       </Section>
 
       <Section title="Your data" text="Download everything, or delete your account and receipts permanently.">

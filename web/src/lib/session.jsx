@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
 import { api, getToken, setToken } from "./api";
+import { firebaseSignOut } from "./firebase";
 
 const Ctx = createContext(null);
 
@@ -41,7 +42,7 @@ export function SessionProvider({ children }) {
     user, features, categories, loading, version,
     currency: user?.currency || "PKR",
     signIn: async (token, u) => { setToken(token); setUser(u); setLoading(true); await load(); },
-    signOut: () => { setToken(null); setUser(null); setCategories([]); },
+    signOut: () => { firebaseSignOut(); setToken(null); setUser(null); setCategories([]); },
     setUser,
     refresh: () => setVersion((v) => v + 1),
     reloadCategories: loadCategories,
