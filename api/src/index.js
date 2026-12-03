@@ -1,0 +1,517 @@
+import express from "express";
+import cors from "cors";
+import multer from "multer";
+import bcrypt from "bcryptjs";
+import { migrate, pool, query, seedCategories } from "./db.js";
+import { limit, requireAdmin, requireUser, signFile, signUser, verifyFile } from "./auth.js";
+import { aiEnabled, askSpendly, readReceipt, writeInsights } from "./services/ai.js";
+import { deleteUserFiles, r2Enabled, readFile, saveFile } from "./services/storage.js";
+import { currentMonth, goalMonthly, monthBounds, monthSummary, nextDueDate, pct, prevMonth, ruleTips } from "./services/calc.js";
+
+if (!process.env.JWT_SECRET || process.env.JWT_SECRET.length < 32) {
+  console.error("JWT_SECRET must be at least 32 characters.");
+  process.exit(1);
+}
+
+const app = express();
+app.set("trust proxy", 1);
+app.disable("x-powered-by");
+const ORIGINS = (process.env.ALLOWED_ORIGINS || "").split(",").map((s) => s.trim()).filter(Boolean);
+app.use(
+  cors({
+    origin(origin, cb) {
+      if (!origin || ORIGINS.includes(origin) || /^http:\/\/localhost:\d+$/.test(origin) || /^capacitor:\/\/|^https:\/\/localhost$/.test(origin)) return cb(null, true);
+      return cb(null, false);
+    },
+  })
+);
+app.use(express.json({ limit: "1mb" }));
+
+const wrap = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
+const bad = (res, msg, code = 400) => res.status(code).json({ error: msg });
+const toMinor = (v) => {
+  const n = Number(String(v ?? "").replace(/,/g, ""));
+  return Number.isFinite(n) ? Math.round(n * 100) : NaN;
+};
+const isDate = (s) => /^\d{4}-\d{2}-\d{2}$/.test(String(s || ""));
+const today = () => new Date().toISOString().slice(0, 10);
+const API_BASE = (process.env.PUBLIC_API_URL || "").replace(/\/$/, "");
+const fileUrl = (req, userId, fileId) => (fileId ? `${API_BASE || `${req.protocol}://${req.get("host")}`}/files/${fileId}?t=${signFile(userId, fileId)}` : null);
+const merchantKey = (m) => String(m || "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim().slice(0, 60);
+const fmtMoney = (minor, cur) => `${cur === "PKR" ? "Rs" : cur} ${(minor / 100).toLocaleString("en-US", { maximumFractionDigits: 0 })}`;
+
+async function getUser(id) {
+  const { rows } = await query("SELECT id, name, email, currency, monthly_income, onboarded, created_at FROM users WHERE id = $1", [id]);
+  return rows[0] || null;
+}
+const publicUser = (u) => u && { id: u.id, name: u.name, email: u.email, currency: u.currency, monthlyIncome: Number(u.monthly_income), onboarded: u.onboarded, createdAt: u.created_at, isAdmin: (process.env.ADMIN_EMAILS || "").toLowerCase().split(",").map((s) => s.trim()).includes(u.email.toLowerCase()) };
+const expenseOut = (req, e) => ({
+  id: e.id, amount: Number(e.amount), date: e.date instanceof Date ? e.date.toISOString().slice(0, 10) : e.date, merchant: e.merchant, note: e.note,
+  categoryId: e.category_id, paymentMethod: e.payment_method, source: e.source, items: e.items || [], receiptUrl: fileUrl(req, e.user_id, e.file_id), billId: e.bill_id,
+});
+
+// ---------------- health ----------------
+app.get("/", (req, res) => res.json({ service: "Spendly API", ok: true }));
+app.get("/health", wrap(async (req, res) => {
+  await query("SELECT 1");
+  res.json({ status: "ok", ai: aiEnabled, storage: r2Enabled ? "r2" : "database" });
+}));
+
+// ---------------- auth ----------------
+app.post("/auth/register", limit("register", 10, 15 * 60 * 1000), wrap(async (req, res) => {
+  const name = String(req.body?.name || "").trim().slice(0, 80);
+  const email = String(req.body?.email || "").trim().toLowerCase();
+  const password = String(req.body?.password || "");
+  if (!name) return bad(res, "Please enter your name.");
+  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return bad(res, "Please enter a valid email address.");
+  if (password.length < 8) return bad(res, "Use at least 8 characters for your password.");
+  const exists = await query("SELECT 1 FROM users WHERE email = $1", [email]);
+  if (exists.rowCount) return bad(res, "An account with this email already exists. Try signing in.", 409);
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    const { rows } = await client.query("INSERT INTO users (name, email, password_hash) VALUES ($1,$2,$3) RETURNING *", [name, email, await bcrypt.hash(password, 11)]);
+    await seedCategories(rows[0].id, client);
+    await client.query("COMMIT");
+    res.status(201).json({ token: signUser(rows[0]), user: publicUser(rows[0]) });
+  } catch (e) {
+    await client.query("ROLLBACK");
+    throw e;
+  } finally {
+    client.release();
+  }
+}));
+
+app.post("/auth/login", limit("login", 12, 15 * 60 * 1000), wrap(async (req, res) => {
+  const email = String(req.body?.email || "").trim().toLowerCase();
+  const { rows } = await query("SELECT * FROM users WHERE email = $1", [email]);
+  if (!rows.length || !(await bcrypt.compare(String(req.body?.password || ""), rows[0].password_hash))) return bad(res, "Email or password is incorrect.", 401);
+  res.json({ token: signUser(rows[0]), user: publicUser(rows[0]) });
+}));
+
+app.get("/me", requireUser, wrap(async (req, res) => {
+  const u = await getUser(req.userId);
+  if (!u) return bad(res, "Account not found.", 401);
+  res.json({ user: publicUser(u), features: { ai: aiEnabled } });
+}));
+
+app.patch("/me", requireUser, wrap(async (req, res) => {
+  const b = req.body || {};
+  const sets = [];
+  const vals = [];
+  if (b.name !== undefined) { vals.push(String(b.name).trim().slice(0, 80) || "You"); sets.push(`name = $${vals.length}`); }
+  if (b.currency !== undefined) { vals.push(String(b.currency).toUpperCase().slice(0, 3)); sets.push(`currency = $${vals.length}`); }
+  if (b.monthlyIncome !== undefined) { const v = toMinor(b.monthlyIncome); if (!(v >= 0)) return bad(res, "Income must be a positive number."); vals.push(v); sets.push(`monthly_income = $${vals.length}`); }
+  if (b.onboarded !== undefined) { vals.push(Boolean(b.onboarded)); sets.push(`onboarded = $${vals.length}`); }
+  if (sets.length) { vals.push(req.userId); await query(`UPDATE users SET ${sets.join(", ")} WHERE id = $${vals.length}`, vals); }
+  res.json({ user: publicUser(await getUser(req.userId)) });
+}));
+
+app.post("/me/password", requireUser, wrap(async (req, res) => {
+  const { rows } = await query("SELECT password_hash FROM users WHERE id = $1", [req.userId]);
+  if (!(await bcrypt.compare(String(req.body?.current || ""), rows[0].password_hash))) return bad(res, "Your current password is incorrect.");
+  if (String(req.body?.next || "").length < 8) return bad(res, "Use at least 8 characters for your new password.");
+  await query("UPDATE users SET password_hash = $2 WHERE id = $1", [req.userId, await bcrypt.hash(String(req.body.next), 11)]);
+  res.json({ ok: true });
+}));
+
+app.delete("/me", requireUser, wrap(async (req, res) => {
+  await deleteUserFiles(req.userId);
+  await query("DELETE FROM users WHERE id = $1", [req.userId]);
+  res.json({ ok: true });
+}));
+
+// ---------------- categories ----------------
+app.get("/categories", requireUser, wrap(async (req, res) => {
+  const { rows } = await query("SELECT id, name, icon, color, archived FROM categories WHERE user_id = $1 ORDER BY sort, id", [req.userId]);
+  res.json({ categories: rows });
+}));
+app.post("/categories", requireUser, wrap(async (req, res) => {
+  const name = String(req.body?.name || "").trim().slice(0, 40);
+  if (!name) return bad(res, "Give the category a name.");
+  const { rows } = await query("INSERT INTO categories (user_id, name, icon, color, sort) VALUES ($1,$2,$3,$4, 100) RETURNING id, name, icon, color, archived", [req.userId, name, String(req.body?.icon || "circle"), String(req.body?.color || "#94A3B8")]);
+  res.status(201).json({ category: rows[0] });
+}));
+app.patch("/categories/:id", requireUser, wrap(async (req, res) => {
+  const b = req.body || {};
+  const { rows } = await query(
+    `UPDATE categories SET name = COALESCE($3, name), icon = COALESCE($4, icon), color = COALESCE($5, color), archived = COALESCE($6, archived)
+     WHERE id = $1 AND user_id = $2 RETURNING id, name, icon, color, archived`,
+    [req.params.id, req.userId, b.name ? String(b.name).slice(0, 40) : null, b.icon || null, b.color || null, typeof b.archived === "boolean" ? b.archived : null]
+  );
+  if (!rows.length) return bad(res, "Category not found.", 404);
+  res.json({ category: rows[0] });
+}));
+
+// ---------------- expenses ----------------
+app.get("/expenses", requireUser, wrap(async (req, res) => {
+  const where = ["e.user_id = $1"];
+  const vals = [req.userId];
+  if (req.query.month && /^\d{4}-\d{2}$/.test(req.query.month)) {
+    const b = monthBounds(req.query.month);
+    vals.push(b.start, b.end);
+    where.push(`e.date BETWEEN $${vals.length - 1} AND $${vals.length}`);
+  }
+  if (req.query.category) { vals.push(Number(req.query.category)); where.push(`e.category_id = $${vals.length}`); }
+  if (req.query.q) { vals.push(`%${String(req.query.q).slice(0, 60)}%`); where.push(`(e.merchant ILIKE $${vals.length} OR e.note ILIKE $${vals.length})`); }
+  const lim = Math.min(500, Number(req.query.limit) || 200);
+  const { rows } = await query(`SELECT e.* FROM expenses e WHERE ${where.join(" AND ")} ORDER BY e.date DESC, e.id DESC LIMIT ${lim}`, vals);
+  res.json({ expenses: rows.map((e) => expenseOut(req, e)) });
+}));
+
+async function validExpense(req, b) {
+  const amount = toMinor(b.amount);
+  if (!(amount > 0)) return "Enter an amount greater than zero.";
+  if (amount > 1e13) return "That amount looks too large.";
+  if (!isDate(b.date)) return "Choose a date.";
+  if (b.categoryId) {
+    const c = await query("SELECT 1 FROM categories WHERE id = $1 AND user_id = $2", [b.categoryId, req.userId]);
+    if (!c.rowCount) return "Choose a valid category.";
+  }
+  return null;
+}
+const cleanItems = (items) =>
+  (Array.isArray(items) ? items : []).slice(0, 60).map((i) => ({ name: String(i.name || "").slice(0, 80), qty: Number(i.qty) || 1, amount: Math.round(Number(i.amount) * 100) || 0 })).filter((i) => i.name);
+
+app.post("/expenses", requireUser, wrap(async (req, res) => {
+  const b = req.body || {};
+  const err = await validExpense(req, b);
+  if (err) return bad(res, err);
+  let fileId = null;
+  if (b.fileId) {
+    const f = await query("SELECT id FROM files WHERE id = $1 AND user_id = $2", [b.fileId, req.userId]);
+    fileId = f.rows[0]?.id || null;
+  }
+  const { rows } = await query(
+    `INSERT INTO expenses (user_id, amount, date, merchant, note, category_id, payment_method, source, file_id, items)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING *`,
+    [req.userId, toMinor(b.amount), b.date, String(b.merchant || "").trim().slice(0, 80) || null, String(b.note || "").trim().slice(0, 300) || null, b.categoryId || null,
+      ["cash", "card", "bank_transfer", "wallet"].includes(b.paymentMethod) ? b.paymentMethod : "cash", fileId ? "receipt" : "manual", fileId, JSON.stringify(cleanItems(b.items))]
+  );
+  // Learn the merchant's category for next time.
+  if (b.merchant && b.categoryId) {
+    await query("INSERT INTO merchant_rules (user_id, merchant_key, category_id) VALUES ($1,$2,$3) ON CONFLICT (user_id, merchant_key) DO UPDATE SET category_id = EXCLUDED.category_id", [req.userId, merchantKey(b.merchant), b.categoryId]);
+  }
+  res.status(201).json({ expense: expenseOut(req, rows[0]) });
+}));
+
+app.patch("/expenses/:id", requireUser, wrap(async (req, res) => {
+  const b = req.body || {};
+  const err = await validExpense(req, b);
+  if (err) return bad(res, err);
+  const { rows } = await query(
+    `UPDATE expenses SET amount=$3, date=$4, merchant=$5, note=$6, category_id=$7, payment_method=$8 WHERE id=$1 AND user_id=$2 RETURNING *`,
+    [req.params.id, req.userId, toMinor(b.amount), b.date, String(b.merchant || "").trim().slice(0, 80) || null, String(b.note || "").trim().slice(0, 300) || null, b.categoryId || null,
+      ["cash", "card", "bank_transfer", "wallet"].includes(b.paymentMethod) ? b.paymentMethod : "cash"]
+  );
+  if (!rows.length) return bad(res, "Expense not found.", 404);
+  if (b.merchant && b.categoryId) await query("INSERT INTO merchant_rules (user_id, merchant_key, category_id) VALUES ($1,$2,$3) ON CONFLICT (user_id, merchant_key) DO UPDATE SET category_id = EXCLUDED.category_id", [req.userId, merchantKey(b.merchant), b.categoryId]);
+  res.json({ expense: expenseOut(req, rows[0]) });
+}));
+
+app.delete("/expenses/:id", requireUser, wrap(async (req, res) => {
+  await query("DELETE FROM expenses WHERE id = $1 AND user_id = $2", [req.params.id, req.userId]);
+  res.json({ ok: true });
+}));
+
+app.get("/expenses/export.csv", requireUser, wrap(async (req, res) => {
+  const u = await getUser(req.userId);
+  const { rows } = await query(
+    `SELECT e.date, e.merchant, c.name AS category, e.amount, e.payment_method, e.note FROM expenses e LEFT JOIN categories c ON c.id = e.category_id WHERE e.user_id = $1 ORDER BY e.date DESC, e.id DESC`,
+    [req.userId]
+  );
+  const esc = (v) => `"${String(v ?? "").replace(/"/g, '""')}"`;
+  const lines = [["Date", "Merchant", "Category", `Amount (${u.currency})`, "Payment method", "Note"].map(esc).join(",")];
+  rows.forEach((r) => lines.push([r.date, r.merchant, r.category, (Number(r.amount) / 100).toFixed(2), r.payment_method, r.note].map(esc).join(",")));
+  res.setHeader("Content-Type", "text/csv; charset=utf-8");
+  res.setHeader("Content-Disposition", `attachment; filename="spendly-expenses-${today()}.csv"`);
+  res.send(`﻿${lines.join("\n")}`);
+}));
+
+// ---------------- receipts ----------------
+const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 8 * 1024 * 1024, files: 1 } });
+const RECEIPT_TYPES = ["image/jpeg", "image/png", "image/webp"];
+
+app.post("/receipts", requireUser, limit("receipt", 40, 60 * 60 * 1000), upload.single("file"), wrap(async (req, res) => {
+  if (!req.file) return bad(res, "No image received.");
+  if (!RECEIPT_TYPES.includes(req.file.mimetype)) return bad(res, "Upload a JPG, PNG or WebP image.");
+  const fileId = await saveFile(req.userId, req.file.buffer, req.file.mimetype);
+  const u = await getUser(req.userId);
+  const cats = (await query("SELECT id, name FROM categories WHERE user_id = $1 AND NOT archived ORDER BY sort, id", [req.userId])).rows;
+  if (!aiEnabled) return res.json({ fileId, receiptUrl: fileUrl(req, req.userId, fileId), draft: null, message: "Automatic reading isn't switched on yet. Please fill in the details." });
+  let ai = null;
+  try {
+    ai = await readReceipt({ userId: req.userId, image: { mime: req.file.mimetype, base64: req.file.buffer.toString("base64") }, categories: cats.map((c) => c.name), currency: u.currency, today: today() });
+  } catch (e) {
+    console.error("[receipt]", e.message);
+  }
+  if (!ai || ai.total == null) {
+    return res.json({ fileId, receiptUrl: fileUrl(req, req.userId, fileId), draft: null, message: ai?.notes || "We couldn't read this receipt clearly. Please check the details and fill them in." });
+  }
+  // Prefer the user's own rule for this merchant over the AI's guess.
+  let categoryId = cats.find((c) => c.name.toLowerCase() === String(ai.category || "").toLowerCase())?.id || null;
+  let learned = false;
+  if (ai.merchant) {
+    const rule = await query("SELECT category_id FROM merchant_rules WHERE user_id = $1 AND merchant_key = $2", [req.userId, merchantKey(ai.merchant)]);
+    if (rule.rowCount) { categoryId = rule.rows[0].category_id; learned = true; }
+  }
+  const items = (ai.items || []).filter((i) => i && i.name);
+  const itemsSum = items.reduce((s, i) => s + (Number(i.amount) || 0), 0);
+  const expected = itemsSum + (Number(ai.tax) || 0) - (Number(ai.discount) || 0);
+  const warnings = [];
+  if (items.length && ai.total && Math.abs(expected - ai.total) / ai.total > 0.02) warnings.push("The items don't add up exactly to the total. Please check the total.");
+  let date = isDate(ai.date) ? ai.date : today();
+  if (date > today()) { warnings.push("The date on the receipt is in the future, so we've used today's date."); date = today(); }
+  if (ai.currency && ai.currency.toUpperCase() !== u.currency) warnings.push(`This receipt is in ${ai.currency.toUpperCase()}; amounts are saved in ${u.currency}.`);
+  const dup = await query("SELECT id FROM expenses WHERE user_id = $1 AND amount = $2 AND date BETWEEN ($3::date - 3) AND ($3::date + 3) AND lower(coalesce(merchant,'')) = lower($4) LIMIT 1", [req.userId, Math.round(ai.total * 100), date, ai.merchant || ""]);
+  if (dup.rowCount) warnings.push("You may have added this receipt already.");
+  res.json({
+    fileId,
+    receiptUrl: fileUrl(req, req.userId, fileId),
+    draft: {
+      amount: ai.total, date, merchant: ai.merchant || "", categoryId, paymentMethod: ["cash", "card", "bank_transfer", "wallet"].includes(ai.payment_method) ? ai.payment_method : "cash",
+      items: items.map((i) => ({ name: i.name, qty: i.qty || 1, amount: i.amount })), tax: ai.tax, discount: ai.discount,
+      confidence: { ...ai.confidence, category: learned ? 1 : ai.confidence?.category },
+    },
+    warnings,
+  });
+}));
+
+app.get("/files/:id", wrap(async (req, res) => {
+  let p;
+  try { p = verifyFile(String(req.query.t || "")); } catch { return res.status(403).end(); }
+  if (p.f !== req.params.id) return res.status(403).end();
+  const f = await readFile(p.sub, req.params.id);
+  if (!f) return res.status(404).end();
+  res.setHeader("Cache-Control", "private, max-age=3600");
+  if (f.redirect) return res.redirect(302, f.redirect);
+  res.setHeader("Content-Type", f.mime);
+  return res.end(f.data);
+}));
+
+// ---------------- budgets ----------------
+app.put("/budgets/:categoryId", requireUser, wrap(async (req, res) => {
+  const amount = toMinor(req.body?.amount);
+  const c = await query("SELECT 1 FROM categories WHERE id = $1 AND user_id = $2", [req.params.categoryId, req.userId]);
+  if (!c.rowCount) return bad(res, "Category not found.", 404);
+  if (!(amount > 0)) { await query("DELETE FROM budgets WHERE user_id = $1 AND category_id = $2", [req.userId, req.params.categoryId]); return res.json({ ok: true }); }
+  await query("INSERT INTO budgets (user_id, category_id, amount) VALUES ($1,$2,$3) ON CONFLICT (user_id, category_id) DO UPDATE SET amount = EXCLUDED.amount", [req.userId, req.params.categoryId, amount]);
+  res.json({ ok: true });
+}));
+
+// ---------------- goals ----------------
+const goalOut = (g) => ({ id: g.id, name: g.name, target: Number(g.target), saved: Number(g.saved), targetDate: g.target_date ? new Date(g.target_date).toISOString().slice(0, 10) : null, emoji: g.emoji, monthly: goalMonthly({ target: Number(g.target), saved: Number(g.saved), targetDate: g.target_date }) });
+app.get("/goals", requireUser, wrap(async (req, res) => {
+  const { rows } = await query("SELECT * FROM goals WHERE user_id = $1 ORDER BY created_at", [req.userId]);
+  res.json({ goals: rows.map(goalOut) });
+}));
+app.post("/goals", requireUser, wrap(async (req, res) => {
+  const b = req.body || {};
+  const target = toMinor(b.target);
+  if (!String(b.name || "").trim()) return bad(res, "Name your goal.");
+  if (!(target > 0)) return bad(res, "Set a target amount.");
+  const { rows } = await query("INSERT INTO goals (user_id, name, target, saved, target_date, emoji) VALUES ($1,$2,$3,$4,$5,$6) RETURNING *", [req.userId, String(b.name).trim().slice(0, 60), target, Math.max(0, toMinor(b.saved) || 0), isDate(b.targetDate) ? b.targetDate : null, String(b.emoji || "🎯").slice(0, 4)]);
+  res.status(201).json({ goal: goalOut(rows[0]) });
+}));
+app.patch("/goals/:id", requireUser, wrap(async (req, res) => {
+  const b = req.body || {};
+  const { rows } = await query(
+    "UPDATE goals SET name = COALESCE($3, name), target = COALESCE($4, target), target_date = $5, emoji = COALESCE($6, emoji) WHERE id = $1 AND user_id = $2 RETURNING *",
+    [req.params.id, req.userId, b.name ? String(b.name).slice(0, 60) : null, toMinor(b.target) > 0 ? toMinor(b.target) : null, isDate(b.targetDate) ? b.targetDate : null, b.emoji || null]
+  );
+  if (!rows.length) return bad(res, "Goal not found.", 404);
+  res.json({ goal: goalOut(rows[0]) });
+}));
+app.post("/goals/:id/add", requireUser, wrap(async (req, res) => {
+  const amount = toMinor(req.body?.amount);
+  if (!amount) return bad(res, "Enter an amount.");
+  const { rows } = await query("UPDATE goals SET saved = GREATEST(0, saved + $3) WHERE id = $1 AND user_id = $2 RETURNING *", [req.params.id, req.userId, amount]);
+  if (!rows.length) return bad(res, "Goal not found.", 404);
+  res.json({ goal: goalOut(rows[0]) });
+}));
+app.delete("/goals/:id", requireUser, wrap(async (req, res) => {
+  await query("DELETE FROM goals WHERE id = $1 AND user_id = $2", [req.params.id, req.userId]);
+  res.json({ ok: true });
+}));
+
+// ---------------- bills & subscriptions ----------------
+const billOut = (b) => ({ id: b.id, name: b.name, amount: Number(b.amount), categoryId: b.category_id, frequency: b.frequency, nextDue: new Date(b.next_due).toISOString().slice(0, 10), active: b.active });
+app.get("/bills", requireUser, wrap(async (req, res) => {
+  const { rows } = await query("SELECT * FROM bills WHERE user_id = $1 ORDER BY next_due", [req.userId]);
+  res.json({ bills: rows.map(billOut) });
+}));
+app.post("/bills", requireUser, wrap(async (req, res) => {
+  const b = req.body || {};
+  if (!String(b.name || "").trim()) return bad(res, "Name the bill.");
+  if (!(toMinor(b.amount) > 0)) return bad(res, "Enter the amount.");
+  if (!isDate(b.nextDue)) return bad(res, "Choose the next due date.");
+  const { rows } = await query("INSERT INTO bills (user_id, name, amount, category_id, frequency, next_due) VALUES ($1,$2,$3,$4,$5,$6) RETURNING *", [req.userId, String(b.name).trim().slice(0, 60), toMinor(b.amount), b.categoryId || null, ["weekly", "monthly", "yearly"].includes(b.frequency) ? b.frequency : "monthly", b.nextDue]);
+  res.status(201).json({ bill: billOut(rows[0]) });
+}));
+app.patch("/bills/:id", requireUser, wrap(async (req, res) => {
+  const b = req.body || {};
+  const { rows } = await query(
+    "UPDATE bills SET name = COALESCE($3, name), amount = COALESCE($4, amount), category_id = $5, frequency = COALESCE($6, frequency), next_due = COALESCE($7, next_due), active = COALESCE($8, active) WHERE id = $1 AND user_id = $2 RETURNING *",
+    [req.params.id, req.userId, b.name || null, toMinor(b.amount) > 0 ? toMinor(b.amount) : null, b.categoryId || null, b.frequency || null, isDate(b.nextDue) ? b.nextDue : null, typeof b.active === "boolean" ? b.active : null]
+  );
+  if (!rows.length) return bad(res, "Bill not found.", 404);
+  res.json({ bill: billOut(rows[0]) });
+}));
+app.post("/bills/:id/pay", requireUser, wrap(async (req, res) => {
+  const { rows } = await query("SELECT * FROM bills WHERE id = $1 AND user_id = $2", [req.params.id, req.userId]);
+  if (!rows.length) return bad(res, "Bill not found.", 404);
+  const bill = rows[0];
+  const due = new Date(bill.next_due).toISOString().slice(0, 10);
+  await query("INSERT INTO expenses (user_id, amount, date, merchant, category_id, payment_method, source, bill_id) VALUES ($1,$2,$3,$4,$5,'bank_transfer','bill',$6)", [req.userId, bill.amount, today(), bill.name, bill.category_id, bill.id]);
+  const updated = await query("UPDATE bills SET next_due = $3 WHERE id = $1 AND user_id = $2 RETURNING *", [bill.id, req.userId, nextDueDate(due, bill.frequency)]);
+  res.json({ bill: billOut(updated.rows[0]) });
+}));
+app.delete("/bills/:id", requireUser, wrap(async (req, res) => {
+  await query("DELETE FROM bills WHERE id = $1 AND user_id = $2", [req.params.id, req.userId]);
+  res.json({ ok: true });
+}));
+
+// ---------------- overview & insights ----------------
+async function buildOverview(userId, month) {
+  const u = await getUser(userId);
+  const { start, end, days } = monthBounds(month);
+  const prev = monthBounds(prevMonth(month));
+  const isCurrent = month === currentMonth();
+  const daysElapsed = isCurrent ? new Date().getUTCDate() : days;
+
+  const [cats, spentRows, lastRows, daily, trend, bills, goals, budgets] = await Promise.all([
+    query("SELECT id, name, icon, color FROM categories WHERE user_id = $1 AND NOT archived ORDER BY sort, id", [userId]),
+    query("SELECT category_id, SUM(amount)::bigint AS total, COUNT(*)::int AS n FROM expenses WHERE user_id = $1 AND date BETWEEN $2 AND $3 GROUP BY category_id", [userId, start, end]),
+    query("SELECT category_id, SUM(amount)::bigint AS total FROM expenses WHERE user_id = $1 AND date BETWEEN $2 AND $3 GROUP BY category_id", [userId, prev.start, prev.end]),
+    query("SELECT date, SUM(amount)::bigint AS total FROM expenses WHERE user_id = $1 AND date BETWEEN $2 AND $3 GROUP BY date ORDER BY date", [userId, start, end]),
+    query("SELECT to_char(date, 'YYYY-MM') AS m, SUM(amount)::bigint AS total FROM expenses WHERE user_id = $1 AND date >= ($2::date - INTERVAL '5 months') AND date <= $3 GROUP BY m ORDER BY m", [userId, start, end]),
+    query("SELECT * FROM bills WHERE user_id = $1 AND active ORDER BY next_due", [userId]),
+    query("SELECT * FROM goals WHERE user_id = $1", [userId]),
+    query("SELECT category_id, amount FROM budgets WHERE user_id = $1", [userId]),
+  ]);
+  const spentBy = Object.fromEntries(spentRows.rows.map((r) => [r.category_id, Number(r.total)]));
+  const countBy = Object.fromEntries(spentRows.rows.map((r) => [r.category_id, r.n]));
+  const lastBy = Object.fromEntries(lastRows.rows.map((r) => [r.category_id, Number(r.total)]));
+  const budgetBy = Object.fromEntries(budgets.rows.map((r) => [r.category_id, Number(r.amount)]));
+  const spent = spentRows.rows.reduce((s, r) => s + Number(r.total), 0);
+  const lastSpent = lastRows.rows.reduce((s, r) => s + Number(r.total), 0);
+  const billsDueRest = isCurrent ? bills.rows.filter((b) => { const d = new Date(b.next_due).toISOString().slice(0, 10); return d >= new Date().toISOString().slice(0, 10) && d <= end; }).reduce((s, b) => s + Number(b.amount), 0) : 0;
+  const goalPlan = goals.rows.reduce((s, g) => s + goalMonthly({ target: Number(g.target), saved: Number(g.saved), targetDate: g.target_date }), 0);
+  const income = Number(u.monthly_income);
+  const summary = monthSummary({ income, spent, lastMonthSpent: lastSpent, daysElapsed, daysInMonth: days, billsDueRest, goalMonthly: goalPlan });
+
+  const categories = cats.rows
+    .map((c) => ({ id: c.id, name: c.name, icon: c.icon, color: c.color, spent: spentBy[c.id] || 0, count: countBy[c.id] || 0, last: lastBy[c.id] || 0, budget: budgetBy[c.id] || 0, share: pct(spentBy[c.id] || 0, spent) }))
+    .sort((a, b) => b.spent - a.spent);
+  const uncategorised = spentBy.null || spentBy.undefined || 0;
+  if (uncategorised) categories.push({ id: null, name: "Uncategorised", icon: "circle-help", color: "#CBD5E1", spent: uncategorised, count: countBy.null || 0, last: lastBy.null || 0, budget: 0, share: pct(uncategorised, spent) });
+
+  const months = [];
+  for (let i = 5; i >= 0; i -= 1) {
+    const [y, m] = month.split("-").map(Number);
+    months.push(new Date(Date.UTC(y, m - 1 - i, 1)).toISOString().slice(0, 7));
+  }
+  const trendBy = Object.fromEntries(trend.rows.map((r) => [r.m, Number(r.total)]));
+  const dailyBy = Object.fromEntries(daily.rows.map((r) => [new Date(r.date).toISOString().slice(0, 10), Number(r.total)]));
+  const dailySeries = [];
+  let running = 0;
+  for (let d = 1; d <= days; d += 1) {
+    const key = `${month}-${String(d).padStart(2, "0")}`;
+    running += dailyBy[key] || 0;
+    dailySeries.push({ day: d, amount: dailyBy[key] || 0, cumulative: d <= daysElapsed ? running : null });
+  }
+  const budgetTotal = Object.values(budgetBy).reduce((s, v) => s + v, 0);
+  return {
+    user: u, month, summary: { ...summary, budgetTotal, budgetUsed: pct(spent, budgetTotal), billsDueRest, goalMonthly: goalPlan, lastMonthSpent: lastSpent },
+    categories, trend: months.map((m) => ({ month: m, total: trendBy[m] || 0 })), daily: dailySeries,
+    bills: bills.rows.map(billOut).slice(0, 6), goals: goals.rows.map(goalOut),
+  };
+}
+
+app.get("/overview", requireUser, wrap(async (req, res) => {
+  const month = /^\d{4}-\d{2}$/.test(String(req.query.month || "")) ? req.query.month : currentMonth();
+  const o = await buildOverview(req.userId, month);
+  const recent = await query("SELECT * FROM expenses WHERE user_id = $1 ORDER BY date DESC, id DESC LIMIT 6", [req.userId]);
+  const { user, ...rest } = o;
+  res.json({ ...rest, currency: user.currency, recent: recent.rows.map((e) => expenseOut(req, e)) });
+}));
+
+const insightCache = new Map();
+app.get("/insights", requireUser, wrap(async (req, res) => {
+  const month = /^\d{4}-\d{2}$/.test(String(req.query.month || "")) ? req.query.month : currentMonth();
+  const o = await buildOverview(req.userId, month);
+  const cur = o.user.currency;
+  const tips = ruleTips({ categories: o.categories, summary: o.summary, currency: cur });
+  const { start, end } = monthBounds(month);
+  const big = await query("SELECT merchant, amount, date FROM expenses WHERE user_id = $1 AND date BETWEEN $2 AND $3 ORDER BY amount DESC LIMIT 3", [req.userId, start, end]);
+  const merchants = await query("SELECT merchant, SUM(amount)::bigint AS total, COUNT(*)::int AS n FROM expenses WHERE user_id = $1 AND date BETWEEN $2 AND $3 AND merchant IS NOT NULL GROUP BY merchant ORDER BY total DESC LIMIT 5", [req.userId, start, end]);
+  const facts = {
+    month, currency: cur,
+    income: fmtMoney(o.summary.income, cur), spent: fmtMoney(o.summary.spent, cur), lastMonthSpent: fmtMoney(o.summary.lastMonthSpent, cur),
+    changeVsLastMonthPercent: o.summary.changeVsLastMonth, savingsRatePercent: o.summary.savingsRate, forecastMonthEnd: fmtMoney(o.summary.forecast, cur), dailyAverage: fmtMoney(o.summary.dailyAverage, cur),
+    categories: o.categories.filter((c) => c.spent || c.last).slice(0, 8).map((c) => ({ name: c.name, spent: fmtMoney(c.spent, cur), lastMonth: fmtMoney(c.last, cur), sharePercent: c.share, budget: c.budget ? fmtMoney(c.budget, cur) : null })),
+    biggestExpenses: big.rows.map((r) => ({ merchant: r.merchant, amount: fmtMoney(Number(r.amount), cur) })),
+    ruleTips: tips.map((t) => t.body),
+  };
+  let ai = null;
+  const key = `${req.userId}:${month}:${o.summary.spent}:${o.categories.length}`;
+  if (aiEnabled && o.summary.spent > 0) {
+    ai = insightCache.get(key) || (await writeInsights({ userId: req.userId, facts }));
+    if (ai) insightCache.set(key, ai);
+  }
+  res.json({
+    month, currency: cur, summary: o.summary, categories: o.categories, trend: o.trend,
+    topMerchants: merchants.rows.map((r) => ({ merchant: r.merchant, total: Number(r.total), count: r.n })),
+    biggest: big.rows.map((r) => ({ merchant: r.merchant, amount: Number(r.amount), date: new Date(r.date).toISOString().slice(0, 10) })),
+    tips, ai, aiEnabled,
+  });
+}));
+
+app.post("/chat", requireUser, limit("chat", 30, 60 * 60 * 1000), wrap(async (req, res) => {
+  const q = String(req.body?.question || "").trim().slice(0, 400);
+  if (!q) return bad(res, "Ask a question.");
+  if (!aiEnabled) return res.json({ answer: "Ask Spendly isn't switched on yet. Your insights page has your full monthly breakdown." });
+  const month = currentMonth();
+  const [o, p] = await Promise.all([buildOverview(req.userId, month), buildOverview(req.userId, prevMonth(month))]);
+  const cur = o.user.currency;
+  const pack = (x) => ({ month: x.month, spent: fmtMoney(x.summary.spent, cur), income: fmtMoney(x.summary.income, cur), categories: x.categories.filter((c) => c.spent).map((c) => ({ name: c.name, spent: fmtMoney(c.spent, cur), budget: c.budget ? fmtMoney(c.budget, cur) : null })) });
+  const facts = {
+    today: today(), currency: cur, thisMonth: { ...pack(o), safeToSpendToday: fmtMoney(o.summary.safeToday, cur), forecast: fmtMoney(o.summary.forecast, cur), daysLeft: o.summary.daysLeft },
+    lastMonth: pack(p), trend: o.trend.map((t) => ({ month: t.month, total: fmtMoney(t.total, cur) })), goals: o.goals.map((g) => ({ name: g.name, target: fmtMoney(g.target, cur), saved: fmtMoney(g.saved, cur), monthlyNeeded: fmtMoney(g.monthly, cur) })),
+    upcomingBills: o.bills.map((b) => ({ name: b.name, amount: fmtMoney(b.amount, cur), due: b.nextDue })),
+  };
+  try {
+    res.json({ answer: await askSpendly({ userId: req.userId, question: q, facts }) });
+  } catch (e) {
+    console.error("[chat]", e.message);
+    res.json({ answer: "Sorry, I couldn't answer that right now. Please try again in a moment." });
+  }
+}));
+
+// ---------------- admin ----------------
+app.get("/admin/stats", requireUser, requireAdmin, wrap(async (req, res) => {
+  const [users, exp, rec, ai, signups] = await Promise.all([
+    query("SELECT COUNT(*)::int AS n, COUNT(*) FILTER (WHERE created_at > now() - interval '7 days')::int AS week FROM users"),
+    query("SELECT COUNT(*)::int AS n FROM expenses"),
+    query("SELECT COUNT(*)::int AS n FROM expenses WHERE source = 'receipt'"),
+    query("SELECT feature, COUNT(*)::int AS calls, SUM(tokens_in)::int AS tin, SUM(tokens_out)::int AS tout, COUNT(*) FILTER (WHERE NOT ok)::int AS failed FROM ai_usage WHERE created_at > now() - interval '30 days' GROUP BY feature"),
+    query("SELECT id, name, email, created_at FROM users ORDER BY created_at DESC LIMIT 20"),
+  ]);
+  res.json({ users: users.rows[0], expenses: exp.rows[0].n, receipts: rec.rows[0].n, ai: ai.rows, latestUsers: signups.rows });
+}));
+
+app.use((req, res) => res.status(404).json({ error: "Not found" }));
+// eslint-disable-next-line no-unused-vars
+app.use((err, req, res, next) => {
+  if (err instanceof multer.MulterError) return bad(res, err.code === "LIMIT_FILE_SIZE" ? "That image is too large (8 MB max)." : err.message);
+  console.error(err);
+  res.status(500).json({ error: "Something went wrong. Please try again." });
+});
+
+const PORT = Number(process.env.PORT) || 8080;
+migrate()
+  .then(() => app.listen(PORT, "0.0.0.0", () => console.log(`Spendly API on ${PORT} · AI ${aiEnabled ? "on" : "off"} · storage ${r2Enabled ? "Cloudflare R2" : "database"}`)))
+  .catch((e) => {
+    console.error("Database setup failed:", e.message);
+    process.exit(1);
+  });
