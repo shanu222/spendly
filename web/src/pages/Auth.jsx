@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { Field, Logo } from "../components/ui";
 import { api } from "../lib/api";
-import { auth, authMessage, discardGoogle, emailSignIn, emailSignUp, firebaseSignOut, googleSignIn, resendVerification, resetPassword } from "../lib/firebase";
+import { auth, authMessage, discardGoogle, googleRedirectResult, emailSignIn, emailSignUp, firebaseSignOut, googleSignIn, resendVerification, resetPassword } from "../lib/firebase";
 import { useSession } from "../lib/session";
 
 function GoogleMark() {
@@ -69,15 +69,25 @@ export default function Auth({ mode }) {
     });
   };
 
-  const google = () => run("google", async () => {
-    const { user, isNew } = await googleSignIn();
+  async function finishGoogle(result) {
+    if (!result) return;
     try {
-      await finish(user);
+      await finish(result.user);
     } catch (e) {
-      await discardGoogle(isNew && e.status === 409);
+      await discardGoogle(result.isNew && e.status === 409);
       throw e;
     }
-  });
+  }
+  const google = () => run("google", async () => finishGoogle(await googleSignIn()));
+
+  // Coming back from a Google redirect (used when the browser blocks the pop-up).
+  useEffect(() => {
+    googleRedirectResult()
+      .then((r) => { if (r) { setBusy("google"); return finishGoogle(r); } })
+      .catch((e) => { const m = authMessage(e); if (m) setErr(m); })
+      .finally(() => setBusy(""));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const checkVerified = () => run("check", async () => {
     await auth.currentUser?.reload();

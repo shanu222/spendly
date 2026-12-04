@@ -1,7 +1,7 @@
 import { initializeApp } from "firebase/app";
 import {
-  GoogleAuthProvider, browserLocalPersistence, createUserWithEmailAndPassword, getAdditionalUserInfo, getAuth,
-  sendEmailVerification, sendPasswordResetEmail, setPersistence, signInWithEmailAndPassword, signInWithPopup,
+  GoogleAuthProvider, createUserWithEmailAndPassword, getAdditionalUserInfo, getAuth, getRedirectResult,
+  sendEmailVerification, sendPasswordResetEmail, signInWithEmailAndPassword, signInWithPopup, signInWithRedirect,
   signOut, updateProfile,
 } from "firebase/auth";
 import { api } from "./api";
@@ -10,7 +10,9 @@ import { api } from "./api";
 const env = import.meta.env;
 const config = {
   apiKey: env.VITE_FIREBASE_API_KEY || "AIzaSyCHcaJgbuCzCpoA4S4M4eWP4u_mL3V2aQQ",
-  authDomain: env.VITE_FIREBASE_AUTH_DOMAIN || "spendly-c664c.firebaseapp.com",
+  // On the live site, Google sign-in runs through this same domain (proxied to Firebase in vercel.json),
+  // so it keeps working in browsers that block third-party storage or pop-ups.
+  authDomain: env.VITE_FIREBASE_AUTH_DOMAIN || (/^(localhost|127\.)/.test(window.location.hostname) ? "spendly-c664c.firebaseapp.com" : window.location.host),
   projectId: env.VITE_FIREBASE_PROJECT_ID || "spendly-c664c",
   storageBucket: env.VITE_FIREBASE_STORAGE_BUCKET || "spendly-c664c.firebasestorage.app",
   messagingSenderId: env.VITE_FIREBASE_MESSAGING_SENDER_ID || "1045396914153",
@@ -20,7 +22,6 @@ const config = {
 const app = initializeApp(config);
 export const auth = getAuth(app);
 auth.useDeviceLanguage();
-setPersistence(auth, browserLocalPersistence).catch(() => {});
 
 const google = new GoogleAuthProvider();
 google.setCustomParameters({ prompt: "select_account" });
@@ -110,10 +111,24 @@ export async function resetPassword(email) {
   }
 }
 
-/** Opens Google sign-in. Returns the Firebase user and whether Firebase created it just now. */
+/** Opens Google sign-in. Uses a pop-up, or a full-page redirect if the browser blocks pop-ups (returns null then). */
 export async function googleSignIn() {
-  const cred = await signInWithPopup(auth, google);
-  return { user: cred.user, isNew: Boolean(getAdditionalUserInfo(cred)?.isNewUser) };
+  try {
+    const cred = await signInWithPopup(auth, google);
+    return { user: cred.user, isNew: Boolean(getAdditionalUserInfo(cred)?.isNewUser) };
+  } catch (e) {
+    if (e?.code === "auth/popup-blocked" || e?.code === "auth/operation-not-supported-in-this-environment") {
+      await signInWithRedirect(auth, google);
+      return null;
+    }
+    throw e;
+  }
+}
+
+/** Result of a Google redirect sign-in, after the browser comes back to Spendly. */
+export async function googleRedirectResult() {
+  const cred = await getRedirectResult(auth);
+  return cred ? { user: cred.user, isNew: Boolean(getAdditionalUserInfo(cred)?.isNewUser) } : null;
 }
 
 /** Undo a Google sign-in that Spendly refused (email already registered with a password). */
