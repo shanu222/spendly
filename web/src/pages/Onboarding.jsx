@@ -13,14 +13,15 @@ export default function Onboarding() {
   const [step, setStep] = useState(0);
   const [f, setF] = useState({ currency: user?.currency || "PKR", monthlyIncome: "" });
   const [hidden, setHidden] = useState([]);
-  const [budget, setBudget] = useState({ categoryId: "", amount: "" });
+  const [budgets, setBudgets] = useState({});
   const [busy, setBusy] = useState(false);
 
   async function finish() {
     setBusy(true);
     try {
       await Promise.all(hidden.map((id) => api(`/categories/${id}`, { method: "PATCH", body: { archived: true } })));
-      if (budget.categoryId && budget.amount) await api(`/budgets/${budget.categoryId}`, { method: "PUT", body: { amount: budget.amount } });
+      const set = Object.entries(budgets).filter(([id, a]) => !hidden.includes(Number(id)) && Number(a) > 0);
+      await Promise.all(set.map(([id, amount]) => api(`/budgets/${id}`, { method: "PUT", body: { amount } })));
       const r = await api("/me", { method: "PATCH", body: { ...f, onboarded: true } });
       setUser(r.user);
       await reloadCategories();
@@ -30,7 +31,7 @@ export default function Onboarding() {
     }
   }
 
-  const steps = ["Money basics", "Your categories", "First budget"];
+  const steps = ["Money basics", "Your categories", "Budgets"];
   return (
     <div className="min-h-screen px-5 py-8">
       <div className="mx-auto max-w-xl">
@@ -71,16 +72,32 @@ export default function Onboarding() {
           </div>
         )}
 
-        {step === 2 && (
-          <div className="mt-3">
-            <h1 className="text-[28px] font-extrabold">Pick one budget to start</h1>
-            <p className="mt-2 text-ink-3">Choose the category where money tends to slip away. Spendly will warn you before you go over.</p>
-            <div className="card mt-6 space-y-4 p-5">
-              <Field label="Category"><select className="input" value={budget.categoryId} onChange={(e) => setBudget({ ...budget, categoryId: e.target.value })}><option value="">Skip for now</option>{categories.filter((c) => !hidden.includes(c.id)).map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select></Field>
-              <Field label={`Monthly limit (${f.currency})`}><input className="input num" inputMode="decimal" placeholder="e.g. 15000" value={budget.amount} onChange={(e) => setBudget({ ...budget, amount: e.target.value })} disabled={!budget.categoryId} /></Field>
+        {step === 2 && (() => {
+          const visible = categories.filter((c) => !hidden.includes(c.id));
+          const total = Object.entries(budgets).filter(([id]) => visible.some((c) => c.id === Number(id))).reduce((t, [, a]) => t + (Number(a) || 0), 0);
+          const income = Number(f.monthlyIncome) || 0;
+          return (
+            <div className="mt-3">
+              <h1 className="text-[28px] font-extrabold">Set your budgets</h1>
+              <p className="mt-2 text-ink-3">Add a monthly limit for any categories you want to keep an eye on. Leave the rest empty. You can change, add or remove budgets any time from the Budgets page.</p>
+              <div className="card mt-6 divide-y divide-line px-4 sm:px-5">
+                {visible.map((c) => (
+                  <label key={c.id} className="flex items-center gap-3 py-3">
+                    <CategoryIcon category={c} size={36} />
+                    <span className="min-w-0 flex-1 truncate font-medium">{c.name}</span>
+                    <span className="relative w-[7.5rem] shrink-0 sm:w-44">
+                      <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-xs text-ink-3">{f.currency === "PKR" ? "Rs" : f.currency}</span>
+                      <input className="input num h-10 pl-10 text-right" inputMode="decimal" placeholder="No limit" aria-label={`Monthly limit for ${c.name}`} value={budgets[c.id] || ""} onChange={(e) => setBudgets({ ...budgets, [c.id]: e.target.value.replace(/[^\d.]/g, "") })} />
+                    </span>
+                  </label>
+                ))}
+              </div>
+              <p className="mt-3 text-sm text-ink-3">
+                {total > 0 ? <>Total budgeted: <b className="num text-ink">{(f.currency === "PKR" ? "Rs " : f.currency + " ") + total.toLocaleString("en-US")}</b>{income > 0 && <> · {Math.round((total / income) * 100)}% of your income</>}</> : "No budgets yet. That's fine, you can add them later."}
+              </p>
             </div>
-          </div>
-        )}
+          );
+        })()}
 
         <div className="mt-8 flex justify-between">
           <button type="button" className="btn-ghost" onClick={() => setStep((s) => s - 1)} disabled={step === 0}>Back</button>
