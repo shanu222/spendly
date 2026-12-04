@@ -56,7 +56,7 @@ const expenseOut = (req, e) => ({
 app.get("/", (req, res) => res.json({ service: "Spendly API", ok: true }));
 app.get("/health", wrap(async (req, res) => {
   await query("SELECT 1");
-  res.json({ status: "ok", ai: await isAiEnabled(), storage: r2Enabled ? "r2" : "database" });
+  res.json({ status: "ok", ai: await isAiEnabled(), signIn: firebaseEnabled, email: await mailReady(), storage: r2Enabled ? "r2" : "database" });
 }));
 
 // ---------------- auth ----------------
