@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { Field, Logo } from "../components/ui";
 import { api } from "../lib/api";
-import { auth, authMessage, emailSignIn, emailSignUp, firebaseSignOut, googleRedirectResult, googleSignIn, resendVerification, resetPassword } from "../lib/firebase";
+import { auth, authMessage, discardGoogle, emailSignIn, emailSignUp, firebaseSignOut, googleSignIn, resendVerification, resetPassword } from "../lib/firebase";
 import { useSession } from "../lib/session";
 
 function GoogleMark() {
@@ -37,15 +37,6 @@ export default function Auth({ mode }) {
     navigate(r.user.onboarded ? "/app" : "/welcome", { replace: true });
   }
 
-  // Finish a Google sign-in that used a full-page redirect (phones that block pop-ups).
-  useEffect(() => {
-    googleRedirectResult()
-      .then((u) => u && (setBusy("google"), finish(u)))
-      .catch((e) => setErr(authMessage(e)))
-      .finally(() => setBusy(""));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
   async function run(kind, fn) {
     setBusy(kind);
     setErr("");
@@ -70,7 +61,7 @@ export default function Auth({ mode }) {
       }
       const user = await emailSignIn(f.email.trim(), f.password);
       if (!user.emailVerified) {
-        await resendVerification().catch(() => {});
+        await resendVerification(user.displayName || "").catch(() => {});
         setView("verify");
         return;
       }
@@ -79,8 +70,13 @@ export default function Auth({ mode }) {
   };
 
   const google = () => run("google", async () => {
-    const user = await googleSignIn();
-    if (user) await finish(user);
+    const { user, isNew } = await googleSignIn();
+    try {
+      await finish(user);
+    } catch (e) {
+      await discardGoogle(isNew && e.status === 409);
+      throw e;
+    }
   });
 
   const checkVerified = () => run("check", async () => {
@@ -92,18 +88,14 @@ export default function Auth({ mode }) {
   });
 
   const resend = () => run("resend", async () => {
-    await resendVerification();
+    await resendVerification(f.name.trim());
     setNote("We've sent a new link. It can take a minute to arrive.");
   });
 
   const sendReset = (e) => {
     e.preventDefault();
     run("reset", async () => {
-      try {
-        await resetPassword(f.email.trim());
-      } catch (x) {
-        if (x?.code !== "auth/user-not-found") throw x;
-      }
+      await resetPassword(f.email.trim());
       setView("reset-sent");
     });
   };

@@ -25,3 +25,23 @@ export async function verifyIdToken(idToken) {
     provider: payload.firebase?.sign_in_provider || "password",
   };
 }
+
+// ---- Firebase Admin (optional): lets the server send its own branded emails and tidy up accounts ----
+let adminAuth = null;
+export async function getAdminAuth() {
+  if (adminAuth !== null) return adminAuth || null;
+  const raw = process.env.FIREBASE_SERVICE_ACCOUNT || "";
+  if (!raw) { adminAuth = false; return null; }
+  try {
+    const json = JSON.parse(raw.trim().startsWith("{") ? raw : Buffer.from(raw, "base64").toString("utf8"));
+    if (json.private_key) json.private_key = json.private_key.replace(/\\n/g, "\n");
+    const { initializeApp, cert, getApps } = await import("firebase-admin/app");
+    const { getAuth } = await import("firebase-admin/auth");
+    const app = getApps()[0] || initializeApp({ credential: cert(json), projectId: json.project_id || PROJECT_ID });
+    adminAuth = getAuth(app);
+  } catch (e) {
+    console.error("[firebase-admin] FIREBASE_SERVICE_ACCOUNT could not be read:", e.message);
+    adminAuth = false;
+  }
+  return adminAuth || null;
+}

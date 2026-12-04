@@ -1,9 +1,10 @@
 import { initializeApp } from "firebase/app";
 import {
-  GoogleAuthProvider, browserLocalPersistence, createUserWithEmailAndPassword, getAuth, getRedirectResult,
+  GoogleAuthProvider, browserLocalPersistence, createUserWithEmailAndPassword, getAdditionalUserInfo, getAuth,
   sendEmailVerification, sendPasswordResetEmail, setPersistence, signInWithEmailAndPassword, signInWithPopup,
-  signInWithRedirect, signOut, updateProfile,
+  signOut, updateProfile,
 } from "firebase/auth";
+import { api } from "./api";
 
 // Public web config (safe to ship in the browser). Can be overridden with VITE_FIREBASE_* variables.
 const env = import.meta.env;
@@ -39,38 +40,86 @@ export function authMessage(err) {
     "auth/too-many-requests": "Too many attempts. Please wait a few minutes and try again.",
     "auth/network-request-failed": "Can't connect right now. Check your internet connection.",
     "auth/popup-closed-by-user": "",
+    "auth/popup-blocked": "Your browser blocked the Google window. Please allow pop-ups for this site and try again.",
+    "auth/unauthorized-domain": "Google sign-in isn't available on this address. Please use the main Spendly website.",
     "auth/cancelled-popup-request": "",
     "auth/user-disabled": "This account has been suspended. Please contact support.",
     "auth/account-exists-with-different-credential": "This email is already registered with a different sign-in method.",
     "auth/requires-recent-login": "For your security, please sign in again and retry.",
   };
   if (code in map) return map[code];
+  if (err?.friendly) return err.message;
   return err?.status ? err.message : "Something went wrong. Please try again.";
 }
 
+const friendly = (message) => Object.assign(new Error(message), { friendly: true });
+const USE_GOOGLE = "This email is registered with Google. Please use Continue with Google.";
+
+/** The sign-in method already used for this email: "password", "google.com" or null. */
+async function methodFor(email) {
+  try {
+    return (await api("/auth/method", { method: "POST", body: { email }, token: "" })).method;
+  } catch {
+    return null;
+  }
+}
+
+/** Sends the confirmation email: Spendly's branded email first, Firebase's own as a fallback. */
+export async function sendVerification(user, name) {
+  try {
+    await api("/auth/send-verification", { method: "POST", body: { idToken: await user.getIdToken(), name }, token: "" });
+  } catch (e) {
+    if (e.status === 429) throw friendly("Please wait a few minutes before asking for another email.");
+    await sendEmailVerification(user, verifyLink());
+  }
+}
+
 export async function emailSignUp(name, email, password) {
-  const cred = await createUserWithEmailAndPassword(auth, email, password);
+  if ((await methodFor(email)) === "google.com") throw friendly(USE_GOOGLE);
+  let cred;
+  try {
+    cred = await createUserWithEmailAndPassword(auth, email, password);
+  } catch (e) {
+    if (e?.code === "auth/email-already-in-use" && (await methodFor(email)) === "google.com") throw friendly(USE_GOOGLE);
+    throw e;
+  }
   if (name) await updateProfile(cred.user, { displayName: name });
-  await sendEmailVerification(cred.user, verifyLink());
+  await sendVerification(cred.user, name);
   return cred.user;
 }
 
-export const emailSignIn = async (email, password) => (await signInWithEmailAndPassword(auth, email, password)).user;
-export const resendVerification = () => auth.currentUser && sendEmailVerification(auth.currentUser, verifyLink());
-export const resetPassword = (email) => sendPasswordResetEmail(auth, email, { url: `${window.location.origin}/login` });
-
-export async function googleSignIn() {
+export async function emailSignIn(email, password) {
   try {
-    return (await signInWithPopup(auth, google)).user;
+    return (await signInWithEmailAndPassword(auth, email, password)).user;
   } catch (e) {
-    // Some phone browsers block pop-ups; fall back to a full-page redirect.
-    if (e?.code === "auth/popup-blocked" || e?.code === "auth/operation-not-supported-in-this-environment") {
-      await signInWithRedirect(auth, google);
-      return null;
-    }
+    if (["auth/invalid-credential", "auth/wrong-password", "auth/user-not-found"].includes(e?.code) && (await methodFor(email)) === "google.com") throw friendly(USE_GOOGLE);
     throw e;
   }
 }
-export const googleRedirectResult = async () => (await getRedirectResult(auth))?.user || null;
+
+export const resendVerification = (name) => auth.currentUser && sendVerification(auth.currentUser, name);
+
+export async function resetPassword(email) {
+  try {
+    const r = await api("/auth/send-reset", { method: "POST", body: { email }, token: "" });
+    if (r.method === "google.com") throw friendly("This email signs in with Google, so there's no password to reset. Please use Continue with Google.");
+  } catch (e) {
+    if (e.friendly) throw e;
+    if (e.status === 429) throw friendly("Please wait a few minutes before asking for another email.");
+    await sendPasswordResetEmail(auth, email, { url: `${window.location.origin}/login` });
+  }
+}
+
+/** Opens Google sign-in. Returns the Firebase user and whether Firebase created it just now. */
+export async function googleSignIn() {
+  const cred = await signInWithPopup(auth, google);
+  return { user: cred.user, isNew: Boolean(getAdditionalUserInfo(cred)?.isNewUser) };
+}
+
+/** Undo a Google sign-in that Spendly refused (email already registered with a password). */
+export async function discardGoogle(isNew) {
+  if (isNew) await auth.currentUser?.delete().catch(() => {});
+  await signOut(auth).catch(() => {});
+}
 
 export const firebaseSignOut = () => signOut(auth).catch(() => {});

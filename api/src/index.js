@@ -5,7 +5,8 @@ import { migrate, pool, query, seedCategories } from "./db.js";
 import { adminConfigured, checkAdmin, limit, requireAdmin, requireUser, signAdmin, signFile, signUser, verifyFile } from "./auth.js";
 import { aiConfig, askSpendly, isAiEnabled, readReceipt, testAi, writeInsights } from "./services/ai.js";
 import { mask, saveSettings } from "./services/settings.js";
-import { firebaseEnabled, verifyIdToken } from "./services/firebase.js";
+import { firebaseEnabled, getAdminAuth, verifyIdToken } from "./services/firebase.js";
+import { mailReady, sendPasswordReset, sendVerification } from "./services/mailer.js";
 import { deleteUserFiles, r2Enabled, readFile, saveFile } from "./services/storage.js";
 import { currentMonth, goalMonthly, monthBounds, monthSummary, nextDueDate, pct, prevMonth, ruleTips } from "./services/calc.js";
 
@@ -72,17 +73,30 @@ app.post("/auth/firebase", limit("auth", 30, 15 * 60 * 1000), wrap(async (req, r
   }
   if (!fb.emailVerified) return res.status(403).json({ error: "Please confirm your email address first.", code: "verify_email" });
   const name = String(req.body?.name || fb.name || fb.email.split("@")[0]).trim().slice(0, 80);
-  let { rows } = await query("SELECT * FROM users WHERE firebase_uid = $1", [fb.uid]);
-  if (!rows.length) {
-    // Link an existing account with the same (verified) email, otherwise create a new one.
-    ({ rows } = await query("UPDATE users SET firebase_uid = $1, auth_provider = $2 WHERE email = $3 AND firebase_uid IS NULL RETURNING *", [fb.uid, fb.provider, fb.email]));
+  // One account per email: whichever method created it (email or Google) is the only way in.
+  let { rows } = await query("SELECT * FROM users WHERE email = $1", [fb.email]);
+  if (rows.length) {
+    const method = rows[0].auth_provider || "password";
+    const wanted = fb.provider === "google.com" ? "google.com" : "password";
+    if (rows[0].firebase_uid && method !== wanted) {
+      return res.status(409).json({
+        code: method === "google.com" ? "use_google" : "use_email",
+        error: method === "google.com"
+          ? "This email is registered with Google. Please use Continue with Google."
+          : "This email is registered with email and password. Please sign in with your email and password.",
+      });
+    }
+    if (rows[0].firebase_uid && rows[0].firebase_uid !== fb.uid) {
+      return res.status(409).json({ code: "use_email", error: "This email is already registered. Please sign in with the method you used before." });
+    }
+    if (!rows[0].firebase_uid) ({ rows } = await query("UPDATE users SET firebase_uid = $1, auth_provider = $2 WHERE id = $3 RETURNING *", [fb.uid, wanted, rows[0].id]));
   }
   let created = false;
   if (!rows.length) {
     const client = await pool.connect();
     try {
       await client.query("BEGIN");
-      ({ rows } = await client.query("INSERT INTO users (name, email, firebase_uid, auth_provider) VALUES ($1,$2,$3,$4) RETURNING *", [name, fb.email, fb.uid, fb.provider]));
+      ({ rows } = await client.query("INSERT INTO users (name, email, firebase_uid, auth_provider) VALUES ($1,$2,$3,$4) RETURNING *", [name, fb.email, fb.uid, fb.provider === "google.com" ? "google.com" : "password"]));
       await seedCategories(rows[0].id, client);
       await client.query("COMMIT");
       created = true;
@@ -96,6 +110,51 @@ app.post("/auth/firebase", limit("auth", 30, 15 * 60 * 1000), wrap(async (req, r
   }
   if (rows[0].disabled) return bad(res, "This account has been suspended. Please contact support.", 403);
   res.status(created ? 201 : 200).json({ token: signUser(rows[0]), user: publicUser(rows[0]) });
+}));
+
+async function removeFirebaseUser(uid) {
+  if (!uid) return;
+  const a = await getAdminAuth();
+  if (a) await a.deleteUser(uid).catch((e) => console.warn("[firebase-admin] delete user:", e.message));
+}
+
+// Which sign-in method an email uses, so the app can point people to the right button.
+app.post("/auth/method", limit("auth-method", 20, 10 * 60 * 1000), wrap(async (req, res) => {
+  const email = String(req.body?.email || "").trim().toLowerCase();
+  if (!email) return res.json({ method: null });
+  const { rows } = await query("SELECT auth_provider, firebase_uid FROM users WHERE email = $1", [email]);
+  res.json({ method: rows[0]?.firebase_uid ? rows[0].auth_provider || "password" : null });
+}));
+
+// Branded account emails sent through Resend. 503 tells the app to use Firebase's own emails instead.
+app.post("/auth/send-verification", limit("auth-mail", 6, 15 * 60 * 1000), wrap(async (req, res) => {
+  if (!(await mailReady())) return res.status(503).json({ code: "fallback", error: "Unavailable" });
+  let fb;
+  try { fb = await verifyIdToken(req.body?.idToken); } catch { return bad(res, "Please sign in again.", 401); }
+  if (fb.emailVerified) return res.json({ ok: true, verified: true });
+  try {
+    await sendVerification(fb.email, String(req.body?.name || fb.name || ""));
+  } catch (e) {
+    console.error("[mail] verification failed:", e.message);
+    return res.status(503).json({ code: "fallback", error: "Unavailable" });
+  }
+  res.json({ ok: true });
+}));
+
+app.post("/auth/send-reset", limit("auth-mail", 6, 15 * 60 * 1000), wrap(async (req, res) => {
+  const email = String(req.body?.email || "").trim().toLowerCase();
+  if (!email) return bad(res, "Enter your email.");
+  const { rows } = await query("SELECT auth_provider FROM users WHERE email = $1", [email]);
+  if (rows[0]?.auth_provider === "google.com") return res.json({ ok: true, method: "google.com" });
+  if (!(await mailReady())) return res.status(503).json({ code: "fallback", error: "Unavailable" });
+  try {
+    await sendPasswordReset(email);
+  } catch (e) {
+    if (e.code === "auth/user-not-found" || e.errorInfo?.code === "auth/user-not-found") return res.json({ ok: true });
+    console.error("[mail] reset failed:", e.message);
+    return res.status(503).json({ code: "fallback", error: "Unavailable" });
+  }
+  res.json({ ok: true });
 }));
 
 app.get("/me", requireUser, wrap(async (req, res) => {
@@ -118,7 +177,8 @@ app.patch("/me", requireUser, wrap(async (req, res) => {
 
 app.delete("/me", requireUser, wrap(async (req, res) => {
   await deleteUserFiles(req.userId);
-  await query("DELETE FROM users WHERE id = $1", [req.userId]);
+  const { rows } = await query("DELETE FROM users WHERE id = $1 RETURNING firebase_uid", [req.userId]);
+  await removeFirebaseUser(rows[0]?.firebase_uid);
   res.json({ ok: true });
 }));
 
@@ -545,8 +605,9 @@ app.patch("/admin/users/:id", requireAdmin, wrap(async (req, res) => {
 app.delete("/admin/users/:id", requireAdmin, wrap(async (req, res) => {
   const id = Number(req.params.id);
   await deleteUserFiles(id);
-  const { rowCount } = await query("DELETE FROM users WHERE id = $1", [id]);
-  if (!rowCount) return bad(res, "User not found.", 404);
+  const { rows } = await query("DELETE FROM users WHERE id = $1 RETURNING firebase_uid", [id]);
+  if (!rows.length) return bad(res, "User not found.", 404);
+  await removeFirebaseUser(rows[0].firebase_uid);
   res.json({ ok: true });
 }));
 
