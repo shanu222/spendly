@@ -1,4 +1,4 @@
-import { BarChart3, Ban, Bot, CheckCircle2, KeyRound, Loader2, LogOut, RotateCcw, Search, Trash2, Users, XCircle } from "lucide-react";
+import { BarChart3, Ban, Bot, CheckCircle2, Loader2, LogOut, RotateCcw, Search, Trash2, Users, XCircle } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { Field, Logo, Sheet, Skeleton } from "../components/ui";
 import { api } from "../lib/api";
@@ -211,78 +211,107 @@ function UsersTab({ call }) {
   );
 }
 
-const MODELS = { anthropic: "claude-sonnet-5-5", openai: "gpt-4o-mini" };
-
 function AiTab({ call }) {
   const toast = useToast();
-  const [s, setS] = useState(null);
-  const [f, setF] = useState({ provider: "anthropic", model: "", anthropicKey: "", openaiKey: "" });
-  const [busy, setBusy] = useState(false);
-  const [test, setTest] = useState(null);
-  useEffect(() => {
-    call("/admin/settings").then((r) => { setS(r); const pv = r.provider === "openai" ? "openai" : "anthropic"; setF((x) => ({ ...x, provider: pv, model: r.provider === "mock" ? MODELS[pv] : r.model })); }).catch(() => {});
-  }, [call]);
+  const [keys, setKeys] = useState(null);
+  const [key, setKey] = useState("");
+  const [model, setModel] = useState("");
+  const [showModel, setShowModel] = useState(false);
+  const [busy, setBusy] = useState("");
+  const [err, setErr] = useState("");
+  const [editing, setEditing] = useState(null);
 
-  async function save(extra = {}) {
-    setBusy(true);
-    setTest(null);
+  useEffect(() => { call("/admin/ai").then((r) => setKeys(r.keys)).catch(() => {}); }, [call]);
+
+  async function add(e) {
+    e.preventDefault();
+    setBusy("add");
+    setErr("");
     try {
-      const body = { provider: f.provider, model: f.model, ...extra };
-      if (f.anthropicKey) body.anthropicKey = f.anthropicKey;
-      if (f.openaiKey) body.openaiKey = f.openaiKey;
-      const r = await call("/admin/settings", { method: "PUT", body });
-      setS(r);
-      setF((x) => ({ ...x, anthropicKey: "", openaiKey: "", model: r.model }));
-      toast("AI settings saved");
+      const r = await api("/admin/ai/keys", { method: "POST", body: { key, model }, token: call.token });
+      setKeys(r.keys);
+      setKey(""); setModel(""); setShowModel(false);
+      toast("Key added and working");
+    } catch (x) {
+      if (x.status === 401) call.signOut(); else setErr(x.message);
     } finally {
-      setBusy(false);
+      setBusy("");
     }
   }
-  async function runTest() {
-    setTest({ busy: true });
-    const r = await call("/admin/settings/test", { method: "POST" }).catch((e) => ({ ok: false, message: e.message }));
-    setTest(r);
-  }
-
-  if (!s) return <Skeleton className="h-80" />;
-  const keyRow = (id, label, placeholder) => {
-    const current = s[id];
-    const src = s.source[id === "anthropicKey" ? "anthropic" : "openai"];
-    return (
-      <Field label={label} hint={current ? `Current: ${current} (${src === "admin" ? "saved here" : "from Railway variables"})` : "Not set"}>
-        <div className="flex gap-2">
-          <input type="password" className="input font-mono text-[13px]" placeholder={current ? "Paste a new key to replace it" : placeholder} value={f[id]} onChange={(e) => setF({ ...f, [id]: e.target.value })} autoComplete="off" />
-          {src === "admin" && <button type="button" className="btn-ghost shrink-0 px-3 text-rose-700" onClick={() => save({ [id]: null })} title="Remove the saved key"><Trash2 size={16} /></button>}
-        </div>
-      </Field>
-    );
+  const act = (id, path, opts, done) => async () => {
+    setBusy(id);
+    try {
+      const r = await call(`/admin/ai/keys/${id}${path}`, opts);
+      setKeys(r.keys);
+      if (done) toast(typeof done === "function" ? done(r) : done, r.ok === false ? "error" : undefined);
+    } catch { /* toast shown by call() */ } finally { setBusy(""); }
   };
 
+  if (!keys) return <Skeleton className="h-80" />;
+  const own = keys.filter((k) => !k.fromServer);
   return (
-    <section className="card max-w-2xl p-6">
-      <h2 className="flex items-center gap-2 text-base font-bold"><Bot size={18} className="text-brand-600" /> AI settings</h2>
-      <p className="mt-1 text-sm text-ink-3">Used for reading receipts, monthly insights and Ask Spendly. Keys are stored encrypted and never shown in full.</p>
-      <p className={`mt-4 inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-semibold ${s.enabled ? "bg-brand-50 text-brand-800" : "bg-rose-50 text-rose-700"}`}>
-        {s.enabled ? <CheckCircle2 size={14} /> : <XCircle size={14} />} {s.enabled ? `AI is on · ${s.provider} · ${s.model}` : "AI is off"}
-      </p>
-      <div className="mt-6 space-y-5">
-        <Field label="Provider">
-          <div className="grid grid-cols-2 gap-2">
-            {[["anthropic", "Anthropic (Claude)"], ["openai", "OpenAI"]].map(([v, l]) => (
-              <button key={v} type="button" onClick={() => setF({ ...f, provider: v, model: MODELS[v] })} className={`rounded-xl border px-3 py-2.5 text-sm font-semibold ${f.provider === v ? "border-brand-600 bg-brand-50 text-brand-800" : "border-line text-ink-2 hover:bg-paper"}`}>{l}</button>
-            ))}
+    <div className="max-w-3xl space-y-5">
+      <section className="card p-6">
+        <h2 className="flex items-center gap-2 text-base font-bold"><Bot size={18} className="text-brand-600" /> AI keys</h2>
+        <p className="mt-1 text-sm text-ink-3">Paste an API key from any supported provider. Spendly finds the provider and a suitable model by itself, checks the key works, and uses your keys in order: if one stops working, the next one takes over.</p>
+        <form onSubmit={add} className="mt-5">
+          <div className="flex flex-col gap-2 sm:flex-row">
+            <input type="password" className="input font-mono text-[13px]" placeholder="Paste API key" value={key} onChange={(e) => setKey(e.target.value)} autoComplete="off" aria-label="API key" required />
+            <button type="submit" className="btn-primary shrink-0" disabled={busy === "add" || !key.trim()}>{busy === "add" ? <><Loader2 size={16} className="animate-spin" /> Checking…</> : "Add key"}</button>
           </div>
-        </Field>
-        <Field label="Model" hint={`Default: ${MODELS[f.provider]}`}><input className="input font-mono text-[13px]" value={f.model} onChange={(e) => setF({ ...f, model: e.target.value })} /></Field>
-        {keyRow("anthropicKey", "Anthropic API key", "sk-ant-…")}
-        {keyRow("openaiKey", "OpenAI API key", "sk-…")}
-      </div>
-      <div className="mt-6 flex flex-wrap items-center gap-2">
-        <button type="button" className="btn-primary" onClick={() => save()} disabled={busy}>{busy && <Loader2 size={16} className="animate-spin" />} Save</button>
-        <button type="button" className="btn-ghost" onClick={runTest} disabled={test?.busy}>{test?.busy ? <Loader2 size={16} className="animate-spin" /> : <KeyRound size={16} />} Test connection</button>
-      </div>
-      {test && !test.busy && <p className={`mt-4 rounded-xl px-3 py-2 text-sm ${test.ok ? "bg-brand-50 text-brand-800" : "bg-rose-50 text-rose-700"}`}>{test.message}</p>}
-    </section>
+          {showModel ? (
+            <input className="input mt-2 font-mono text-[13px]" placeholder="Model name (optional), e.g. gpt-4o-mini" value={model} onChange={(e) => setModel(e.target.value)} aria-label="Model" />
+          ) : (
+            <button type="button" className="mt-2 text-xs font-medium text-ink-3 hover:text-ink" onClick={() => setShowModel(true)}>Use a specific model (optional)</button>
+          )}
+          {err && <p className="mt-3 rounded-xl bg-rose-50 px-3 py-2 text-sm text-rose-700" role="alert">{err}</p>}
+        </form>
+        <p className="mt-4 text-xs text-ink-3">Works with Anthropic (Claude), OpenAI, Google Gemini, Groq, OpenRouter, xAI (Grok) and DeepSeek.</p>
+      </section>
+
+      <section className="card p-2 sm:p-3">
+        {keys.length === 0 && <p className="px-4 py-8 text-center text-sm text-ink-3">No keys yet. Receipt reading and AI tips are off until you add one.</p>}
+        <ul className="divide-y divide-line">
+          {keys.map((k, i) => {
+            const st = k.status;
+            const idx = own.findIndex((x) => x.id === k.id);
+            return (
+              <li key={k.id} className="px-3 py-4 sm:px-4">
+                <div className="flex flex-wrap items-start gap-3">
+                  <span className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-paper text-sm font-bold text-ink-2">{i + 1}</span>
+                  <div className="min-w-0 flex-1">
+                    <p className="font-semibold">{k.providerName}{i === 0 && <span className="ml-2 rounded-full bg-brand-50 px-2 py-0.5 text-[11px] font-semibold text-brand-800">Used first</span>}</p>
+                    <p className="mt-0.5 break-all font-mono text-xs text-ink-3">{k.key} · {k.model}</p>
+                    <p className={`mt-1.5 flex flex-wrap items-center gap-x-1.5 text-xs font-medium ${st == null ? "text-ink-3" : st.ok ? "text-brand-700" : "text-rose-700"}`}>
+                      {st == null ? "Not tested yet" : st.ok ? <><CheckCircle2 size={13} /> Working</> : <><XCircle size={13} /> {st.error}</>}
+                      {!k.images && <span className="text-ink-3"> · text only, skipped for receipt photos</span>}
+                      {k.fromServer && <span className="text-ink-3"> · from server variables</span>}
+                    </p>
+                    {editing === k.id && (
+                      <form className="mt-3 flex gap-2" onSubmit={(e) => { e.preventDefault(); act(k.id, "", { method: "PATCH", body: { model: e.target.model.value } }, "Model updated")().then(() => setEditing(null)); }}>
+                        <input name="model" className="input h-9 font-mono text-[13px]" defaultValue={k.model} aria-label="Model" />
+                        <button type="submit" className="btn-primary h-9 shrink-0 px-3 text-sm" disabled={busy === k.id}>Save</button>
+                      </form>
+                    )}
+                  </div>
+                  <div className="flex basis-full items-center gap-1 pl-11 sm:basis-auto sm:pl-0">
+                    <button type="button" className="btn-ghost h-8 px-2.5 text-xs" onClick={act(k.id, "/test", { method: "POST" }, (r) => (r.ok ? "Key is working" : r.message))} disabled={busy === k.id}>{busy === k.id ? <Loader2 size={14} className="animate-spin" /> : "Test"}</button>
+                    {!k.fromServer && (
+                      <>
+                        <button type="button" className="btn-ghost h-8 px-2 text-xs" title="Move up" onClick={act(k.id, "", { method: "PATCH", body: { move: "up" } })} disabled={idx <= 0}>↑</button>
+                        <button type="button" className="btn-ghost h-8 px-2 text-xs" title="Move down" onClick={act(k.id, "", { method: "PATCH", body: { move: "down" } })} disabled={idx === own.length - 1}>↓</button>
+                        <button type="button" className="btn-ghost h-8 px-2 text-xs" onClick={() => setEditing(editing === k.id ? null : k.id)}>Model</button>
+                        <button type="button" className="btn-ghost h-8 px-2 text-rose-700 hover:bg-rose-50" title="Remove key" onClick={act(k.id, "", { method: "DELETE" }, "Key removed")}><Trash2 size={15} /></button>
+                      </>
+                    )}
+                  </div>
+                </div>
+              </li>
+            );
+          })}
+        </ul>
+      </section>
+    </div>
   );
 }
 
@@ -303,6 +332,8 @@ export default function Admin() {
       throw e;
     }
   }, [token, signOut, toast]);
+  call.token = token;
+  call.signOut = signOut;
 
   if (!token) return <Login onDone={setToken} />;
   return (

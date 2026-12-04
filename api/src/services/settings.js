@@ -6,7 +6,7 @@ import crypto from "node:crypto";
 import { query } from "../db.js";
 
 const KEY = crypto.createHash("sha256").update(`spendly-settings:${process.env.JWT_SECRET || ""}`).digest();
-const SECRET_KEYS = new Set(["anthropic_key", "openai_key"]);
+const SECRET_KEYS = new Set(["anthropic_key", "openai_key", "ai_keys"]);
 
 function encrypt(text) {
   const iv = crypto.randomBytes(12);

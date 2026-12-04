@@ -21,7 +21,7 @@ and get plain-language advice on where to save.
 - Insights: monthly summary, category and 6-month charts, top shops, biggest expenses, saving tips, “Ask Spendly” chat
 - Budgets per category, savings goals with monthly plan, bills and subscriptions with “mark as paid”
 - Settings: profile, currency, income, custom categories, password, export, delete account
-- Private admin panel at `/admin` (not linked anywhere): usage overview, suspend or delete users, set AI provider, keys and model, test the AI connection
+- Private admin panel at `/admin` (not linked anywhere): usage overview, suspend or delete users, add AI keys from any provider (Anthropic, OpenAI, Gemini, Groq, OpenRouter, xAI, DeepSeek) with automatic fallback
 - Installable on phones (PWA). Money is stored as integers in minor units.
 
 ## Run locally

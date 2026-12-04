@@ -3,8 +3,7 @@ import cors from "cors";
 import multer from "multer";
 import { migrate, pool, query, seedCategories } from "./db.js";
 import { adminConfigured, checkAdmin, limit, requireAdmin, requireUser, signAdmin, signFile, signUser, verifyFile } from "./auth.js";
-import { aiConfig, askSpendly, isAiEnabled, readReceipt, testAi, writeInsights } from "./services/ai.js";
-import { mask, saveSettings } from "./services/settings.js";
+import { addKey, aiSummary, askSpendly, isAiEnabled, listKeys, readReceipt, removeKey, testKey, updateKey, writeInsights } from "./services/ai.js";
 import { firebaseEnabled, getAdminAuth, verifyIdToken } from "./services/firebase.js";
 import { mailReady, sendPasswordReset, sendVerification } from "./services/mailer.js";
 import { deleteUserFiles, r2Enabled, readFile, saveFile } from "./services/storage.js";
@@ -567,7 +566,7 @@ app.get("/admin/stats", requireAdmin, wrap(async (req, res) => {
     query("SELECT COUNT(*)::int AS n, COALESCE(SUM(size),0)::bigint AS bytes FROM files"),
     query("SELECT to_char(d, 'YYYY-MM-DD') AS day, (SELECT COUNT(*)::int FROM users WHERE created_at::date = d) AS signups FROM generate_series(current_date - 13, current_date, interval '1 day') d"),
   ]);
-  const cfg = await aiConfig();
+  const cfg = await aiSummary();
   res.json({
     users: users.rows[0], expenses: exp.rows[0].n, receipts: rec.rows[0].n, ai: ai.rows,
     files: { count: files.rows[0].n, bytes: Number(files.rows[0].bytes) }, signups: daily.rows,
@@ -616,33 +615,20 @@ app.delete("/admin/usage", requireAdmin, wrap(async (req, res) => {
   res.json({ ok: true });
 }));
 
-const settingsOut = async () => {
-  const c = await aiConfig();
-  return {
-    provider: c.provider, model: c.model, enabled: c.enabled,
-    anthropicKey: mask(c.anthropicKey), openaiKey: mask(c.openaiKey), source: c.source,
-  };
-};
-app.get("/admin/settings", requireAdmin, wrap(async (req, res) => res.json(await settingsOut())));
-
-app.put("/admin/settings", requireAdmin, wrap(async (req, res) => {
-  const b = req.body || {};
-  const provider = b.provider === undefined ? undefined : String(b.provider || "").toLowerCase();
-  if (provider && !["anthropic", "openai"].includes(provider)) return bad(res, "Choose Anthropic or OpenAI.");
-  const values = { ai_provider: provider, ai_model: b.model === undefined ? undefined : String(b.model || "").slice(0, 100) };
-  if (b.anthropicKey !== undefined) values.anthropic_key = b.anthropicKey ? String(b.anthropicKey).slice(0, 300) : null;
-  if (b.openaiKey !== undefined) values.openai_key = b.openaiKey ? String(b.openaiKey).slice(0, 300) : null;
-  await saveSettings(values);
-  res.json(await settingsOut());
+// AI keys: paste any key; the provider and model are detected, and keys are used in order with automatic fallback.
+const keyErr = (res, e) => res.status(e.status || 500).json({ error: e.status ? e.message : "Something went wrong. Please try again." });
+app.get("/admin/ai", requireAdmin, wrap(async (req, res) => res.json({ keys: await listKeys() })));
+app.post("/admin/ai/keys", requireAdmin, limit("admin-ai", 20, 10 * 60 * 1000), wrap(async (req, res) => {
+  try { await addKey(req.body?.key, req.body?.model); res.status(201).json({ keys: await listKeys() }); } catch (e) { keyErr(res, e); }
 }));
-
-app.post("/admin/settings/test", requireAdmin, limit("admin-test", 10, 10 * 60 * 1000), wrap(async (req, res) => {
-  try {
-    const reply = await testAi(await aiConfig());
-    res.json({ ok: true, message: `Connected. The AI replied: "${reply.slice(0, 40)}"` });
-  } catch (e) {
-    res.json({ ok: false, message: e.message });
-  }
+app.patch("/admin/ai/keys/:id", requireAdmin, wrap(async (req, res) => {
+  try { await updateKey(req.params.id, req.body || {}); res.json({ keys: await listKeys() }); } catch (e) { keyErr(res, e); }
+}));
+app.delete("/admin/ai/keys/:id", requireAdmin, wrap(async (req, res) => {
+  try { await removeKey(req.params.id); res.json({ keys: await listKeys() }); } catch (e) { keyErr(res, e); }
+}));
+app.post("/admin/ai/keys/:id/test", requireAdmin, limit("admin-ai", 20, 10 * 60 * 1000), wrap(async (req, res) => {
+  try { const r = await testKey(req.params.id); res.json({ ...r, keys: await listKeys() }); } catch (e) { keyErr(res, e); }
 }));
 
 app.use((req, res) => res.status(404).json({ error: "Not found" }));
