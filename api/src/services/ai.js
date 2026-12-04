@@ -20,12 +20,12 @@ export const PROVIDERS = {
   anthropic: { name: "Anthropic (Claude)", models: ["claude-sonnet-5-5", "claude-haiku-5-5", "claude-sonnet-4-5", "claude-haiku-4-5"] },
   openai: { name: "OpenAI", models: ["gpt-4o-mini", "gpt-4.1-mini", "gpt-4o"] },
   gemini: { name: "Google Gemini", models: ["gemini-2.5-flash", "gemini-2.0-flash", "gemini-1.5-flash"] },
-  groq: { name: "Groq", models: ["meta-llama/llama-4-scout-17b-16e-instruct", "llama-3.3-70b-versatile"] },
+  groq: { name: "Groq", models: ["meta-llama/llama-4-scout-17b-16e-instruct", "llama-3.3-70b-versatile", "openai/gpt-oss-120b"] },
   openrouter: { name: "OpenRouter", models: ["openai/gpt-4o-mini", "google/gemini-2.5-flash", "anthropic/claude-sonnet-4.5"] },
-  xai: { name: "xAI (Grok)", models: ["grok-4", "grok-2-vision-1212", "grok-3-mini"] },
+  xai: { name: "xAI (Grok)", models: ["grok-4.3", "grok-4", "grok-2-vision-1212", "grok-3-mini"] },
   deepseek: { name: "DeepSeek", models: ["deepseek-chat"] },
 };
-const canSeeImages = (provider, model) => provider !== "deepseek" && !/llama-3\.3|grok-3-mini|deepseek/i.test(model);
+const canSeeImages = (provider, model) => provider !== "deepseek" && !/llama-3\.3|gpt-oss|grok-3-mini|deepseek/i.test(model);
 
 /** Which providers a pasted key could belong to, most likely first. */
 export function detectProviders(key) {
