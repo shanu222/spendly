@@ -3,6 +3,8 @@
 @tailwind utilities;
 
 @layer base {
+  /* Grid children may shrink below their content so nothing pushes the page sideways on phones. */
+  .grid > * { min-width: 0; }
   html { -webkit-tap-highlight-color: transparent; }
   body { @apply bg-paper text-ink font-sans antialiased; font-feature-settings: "cv11", "ss01"; }
   h1, h2, h3 { @apply font-display tracking-tight; }

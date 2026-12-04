@@ -85,7 +85,7 @@ export default function Bills() {
             const cat = categoryById(b.categoryId);
             return (
               <div key={b.id} className="flex flex-wrap items-center gap-3 py-4">
-                <button type="button" onClick={() => setSheet({ bill: b })} className="flex min-w-0 flex-1 items-center gap-3 text-left">
+                <button type="button" onClick={() => setSheet({ bill: b })} className="flex min-w-0 basis-full items-center gap-3 text-left sm:basis-0 sm:flex-1">
                   {cat ? <CategoryIcon category={cat} size={42} /> : <span className="grid h-[42px] w-[42px] place-items-center rounded-xl bg-paper"><CalendarClock size={19} /></span>}
                   <span className="min-w-0">
                     <span className="block truncate font-semibold">{b.name}</span>
@@ -94,8 +94,8 @@ export default function Bills() {
                     </span>
                   </span>
                 </button>
-                <span className="num font-semibold">{money(b.amount, currency)}</span>
-                <button type="button" onClick={() => pay(b)} className="btn-ghost h-9 text-brand-700"><CheckCircle2 size={16} /> Paid</button>
+                <span className="num ml-[54px] font-semibold sm:ml-0">{money(b.amount, currency)}</span>
+                <button type="button" onClick={() => pay(b)} className="btn-ghost ml-auto h-9 text-brand-700 sm:ml-0"><CheckCircle2 size={16} /> Paid</button>
               </div>
             );
           })}

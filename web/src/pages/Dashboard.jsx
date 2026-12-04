@@ -57,18 +57,18 @@ export default function Dashboard() {
                 ? `${s.daysLeft} day${s.daysLeft === 1 ? "" : "s"} left · after bills${s.goalMonthly ? " and savings goals" : ""}`
                 : "Add your monthly income in Settings to see what's safe to spend each day."}
             </p>
-            <div className="mt-6 grid grid-cols-3 gap-3 border-t border-white/10 pt-5">
+            <div className="mt-6 grid grid-cols-3 gap-2 border-t border-white/10 pt-5 sm:gap-3">
               <div>
                 <p className="text-xs text-white/60">Spent</p>
-                <p className="num mt-0.5 text-lg font-bold">{money(s.spent, currency)}</p>
+                <p className="num mt-0.5 text-[15px] font-bold leading-tight sm:text-lg">{money(s.spent, currency)}</p>
               </div>
               <div>
                 <p className="text-xs text-white/60">{hasIncome ? "Left of income" : "Daily average"}</p>
-                <p className="num mt-0.5 text-lg font-bold">{money(hasIncome ? s.remaining : s.dailyAverage, currency)}</p>
+                <p className="num mt-0.5 text-[15px] font-bold leading-tight sm:text-lg">{money(hasIncome ? s.remaining : s.dailyAverage, currency)}</p>
               </div>
               <div>
                 <p className="text-xs text-white/60">{s.forecastReliable ? "Month-end forecast" : "Early forecast"}</p>
-                <p className="num mt-0.5 text-lg font-bold">{money(s.forecast, currency)}</p>
+                <p className="num mt-0.5 text-[15px] font-bold leading-tight sm:text-lg">{money(s.forecast, currency)}</p>
               </div>
             </div>
           </div>
