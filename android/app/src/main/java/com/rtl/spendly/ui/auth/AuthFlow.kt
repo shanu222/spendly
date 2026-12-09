@@ -155,6 +155,7 @@ fun AuthFlow() {
 
 @Composable
 private fun Welcome(onCreate: () -> Unit, onSignIn: () -> Unit, onGoogle: () -> Unit, busy: Boolean, error: String?) {
+    com.rtl.spendly.ui.components.LightStatusBarIcons()
     Column(Modifier.fillMaxSize().background(Brand.B900)) {
         Box(Modifier.weight(1f).fillMaxWidth()) {
             Canvas(Modifier.fillMaxSize()) {

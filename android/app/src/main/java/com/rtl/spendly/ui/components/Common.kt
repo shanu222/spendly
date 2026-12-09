@@ -290,3 +290,17 @@ fun Pill(text: String, color: Color, background: Color, modifier: Modifier = Mod
 fun Busy(size: Dp = 18.dp, color: Color = MaterialTheme.colorScheme.onPrimary) {
     CircularProgressIndicator(modifier = Modifier.size(size), strokeWidth = 2.dp, color = color, strokeCap = StrokeCap.Round)
 }
+
+/** Light status-bar icons while a dark screen is showing. */
+@Composable
+fun LightStatusBarIcons() {
+    val view = androidx.compose.ui.platform.LocalView.current
+    if (view.isInEditMode) return
+    androidx.compose.runtime.DisposableEffect(Unit) {
+        val window = (view.context as? android.app.Activity)?.window
+        val ctl = window?.let { androidx.core.view.WindowCompat.getInsetsController(it, view) }
+        val before = ctl?.isAppearanceLightStatusBars
+        ctl?.isAppearanceLightStatusBars = false
+        onDispose { if (before != null) ctl.isAppearanceLightStatusBars = before }
+    }
+}

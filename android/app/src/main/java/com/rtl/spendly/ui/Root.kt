@@ -124,6 +124,7 @@ fun Root(locked: Boolean, onUnlock: () -> Unit) {
 @Composable
 private fun LockScreen(onUnlock: () -> Unit) {
     LaunchedEffect(Unit) { onUnlock() }
+    com.rtl.spendly.ui.components.LightStatusBarIcons()
     Surface(Modifier.fillMaxSize().clickable(enabled = false) {}, color = Brand.B900) {
         Column(Modifier.fillMaxSize().padding(32.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
             Image(painterResource(R.drawable.ic_launcher_foreground), null, Modifier.size(120.dp))
