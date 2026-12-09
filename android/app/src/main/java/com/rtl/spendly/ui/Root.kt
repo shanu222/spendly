@@ -184,8 +184,9 @@ private fun MainFlow() {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun Tabs(openEditor: (EditorRequest) -> Unit, openAsk: () -> Unit, openCategories: () -> Unit) {
-    var tab by rememberSaveable { mutableIntStateOf(LocalApp.current.startTab) }
-    var adding by remember { mutableStateOf(LocalApp.current.demoScreen == "add") }
+    val app = LocalApp.current
+    var tab by rememberSaveable { mutableIntStateOf(app.startTab) }
+    var adding by remember { mutableStateOf(app.demoScreen == "add") }
     val showFab = tab == 0 || tab == 1
 
     Scaffold(
