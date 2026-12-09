@@ -1,0 +1,5 @@
+<resources>
+    <string name="app_name">Spendly</string>
+    <string name="channel_bills">Bill reminders</string>
+    <string name="channel_bills_desc">A heads-up the day before and on the day a bill is due.</string>
+</resources>
