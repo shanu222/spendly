@@ -42,7 +42,7 @@ import com.rtl.spendly.ui.theme.extra
 /** A native ad styled as one of the app's cards. Shows nothing until an ad has loaded. */
 @Composable
 fun NativeAdCard(unitId: String, modifier: Modifier = Modifier) {
-    if (!Ads.ready) return
+    if (!Ads.ready || !com.rtl.spendly.ui.components.LocalApp.current.adsEnabled) return
     val context = LocalContext.current
     var ad by remember(unitId) { mutableStateOf<NativeAd?>(null) }
     DisposableEffect(unitId) {
@@ -77,7 +77,7 @@ fun NativeAdCard(unitId: String, modifier: Modifier = Modifier) {
 /** An adaptive banner the width of the screen. */
 @Composable
 fun BannerAd(unitId: String, modifier: Modifier = Modifier) {
-    if (!Ads.ready) return
+    if (!Ads.ready || !com.rtl.spendly.ui.components.LocalApp.current.adsEnabled) return
     BoxWithConstraints(modifier.fillMaxWidth()) {
         val width = maxWidth.value.toInt()
         AndroidView(

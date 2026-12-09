@@ -50,6 +50,10 @@ class AppState(app: Application) : AndroidViewModel(app) {
         private set
     var aiEnabled by mutableStateOf(false)
         private set
+    /** Ads switched on in the admin panel. */
+    var adsEnabled by mutableStateOf(false)
+        private set
+
     var categories by mutableStateOf<List<Category>>(emptyList())
         private set
     /** Bumped whenever data changes, so open screens reload. */
@@ -84,9 +88,9 @@ class AppState(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch { loadCategories() }
         viewModelScope.launch {
             try {
-                val (u, ai) = api.me()
-                aiEnabled = ai
-                applyUser(u)
+                val me = api.me()
+                aiEnabled = me.ai; adsEnabled = me.ads
+                applyUser(me.user)
                 if (categories.isEmpty()) loadCategories()
             } catch (e: ApiException) {
                 if (session.token == null) return@launch
@@ -122,9 +126,9 @@ class AppState(app: Application) : AndroidViewModel(app) {
         lastSync = now
         viewModelScope.launch {
             try {
-                val (u, ai) = api.me()
-                aiEnabled = ai
-                applyUser(u)
+                val me = api.me()
+                aiEnabled = me.ai; adsEnabled = me.ads
+                applyUser(me.user)
                 loadCategories()
                 version++
             } catch (_: ApiException) { }
@@ -153,7 +157,7 @@ class AppState(app: Application) : AndroidViewModel(app) {
         session.token = token
         session.pendingRefresh = null; session.pendingEmail = null; session.pendingName = null
         loadCategories()
-        runCatching { aiEnabled = api.me().second }
+        runCatching { val me = api.me(); aiEnabled = me.ai; adsEnabled = me.ads }
         applyUser(u)
         version++
     }

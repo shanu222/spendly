@@ -1,4 +1,4 @@
-import { BarChart3, Ban, Bot, Mail, MailCheck, CheckCircle2, Loader2, LogOut, RotateCcw, Search, Trash2, Users, XCircle } from "lucide-react";
+import { BarChart3, Ban, Bot, Mail, MailCheck, Smartphone, CheckCircle2, Loader2, LogOut, RotateCcw, Search, Trash2, Users, XCircle } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { Field, Logo, Sheet, Skeleton } from "../components/ui";
 import { api } from "../lib/api";
@@ -400,7 +400,39 @@ function EmailTab({ call }) {
   );
 }
 
-const TABS = [["overview", "Overview", BarChart3], ["users", "Users", Users], ["ai", "AI settings", Bot], ["email", "Email", Mail]];
+function AppTab({ call }) {
+  const toast = useToast();
+  const [ads, setAds] = useState(null);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => { call("/admin/app").then((r) => setAds(r.adsEnabled)).catch(() => {}); }, [call]);
+  async function toggle() {
+    setBusy(true);
+    try {
+      const r = await call("/admin/app", { method: "PUT", body: { adsEnabled: !ads } });
+      setAds(r.adsEnabled);
+      toast(r.adsEnabled ? "Ads are on in the Android app" : "Ads are off in the Android app");
+    } finally { setBusy(false); }
+  }
+  return (
+    <section className="card max-w-2xl p-5">
+      <h2 className="flex items-center gap-2 text-base font-bold"><Smartphone size={18} /> Android app</h2>
+      {ads === null ? <Skeleton className="mt-4 h-16" /> : (
+        <div className="mt-4 flex items-center justify-between gap-4">
+          <div>
+            <p className="font-semibold">Show ads</p>
+            <p className="text-sm text-ink-3">Two small native ads (Home and Insights) and one banner at the end of the Spending list. Changes reach phones the next time people open the app. The web app has no ads.</p>
+          </div>
+          <button type="button" role="switch" aria-checked={ads} onClick={toggle} disabled={busy}
+            className={`relative h-7 w-12 shrink-0 rounded-full transition ${ads ? "bg-brand-600" : "bg-line"}`}>
+            <span className={`absolute top-1 h-5 w-5 rounded-full bg-white shadow transition-all ${ads ? "left-6" : "left-1"}`} />
+          </button>
+        </div>
+      )}
+    </section>
+  );
+}
+
+const TABS = [["overview", "Overview", BarChart3], ["users", "Users", Users], ["ai", "AI settings", Bot], ["email", "Email", Mail], ["app", "Android app", Smartphone]];
 
 export default function Admin() {
   useNoIndex();
@@ -439,6 +471,7 @@ export default function Admin() {
         {tab === "users" && <UsersTab call={call} />}
         {tab === "ai" && <AiTab call={call} />}
         {tab === "email" && <EmailTab call={call} />}
+        {tab === "app" && <AppTab call={call} />}
       </main>
     </div>
   );

@@ -84,9 +84,12 @@ class Api(private val session: Session, private val onSignedOut: (String) -> Uni
     }
 
     // ---- profile ----
-    suspend fun me(): Pair<User, Boolean> {
+    data class Me(val user: User, val ai: Boolean, val ads: Boolean)
+
+    suspend fun me(): Me {
         val r = call("GET", "/me")
-        return Parse.user(r.getJSONObject("user")) to (r.optJSONObject("features")?.optBoolean("ai") ?: false)
+        val f = r.optJSONObject("features")
+        return Me(Parse.user(r.getJSONObject("user")), f?.optBoolean("ai") ?: false, f?.optBoolean("ads", true) ?: true)
     }
     suspend fun updateMe(fields: JSONObject): User = Parse.user(call("PATCH", "/me", body(fields)).getJSONObject("user"))
     suspend fun deleteAccount() { call("DELETE", "/me") }

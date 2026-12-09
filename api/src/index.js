@@ -5,6 +5,7 @@ import { migrate, pool, query, seedCategories } from "./db.js";
 import { adminConfigured, checkAdmin, limit, requireAdmin, requireUser, signAdmin, signFile, signUser, verifyFile } from "./auth.js";
 import { addKey, aiSummary, askSpendly, isAiEnabled, listKeys, readReceipt, removeKey, testKey, updateKey, writeInsights } from "./services/ai.js";
 import { firebaseEnabled, getAdminAuth, verifyIdToken } from "./services/firebase.js";
+import { getSettings, saveSettings } from "./services/settings.js";
 import { mailLog, mailReady, mailSender, noteMailError, sendPasswordReset, sendTest, sendVerification } from "./services/mailer.js";
 import { deleteUserFiles, r2Enabled, readFile, saveFile } from "./services/storage.js";
 import { currentMonth, goalMonthly, monthBounds, monthSummary, nextDueDate, pct, prevMonth, ruleTips } from "./services/calc.js";
@@ -161,7 +162,7 @@ app.post("/auth/send-reset", limit("auth-mail", 6, 15 * 60 * 1000), wrap(async (
 app.get("/me", requireUser, wrap(async (req, res) => {
   const u = await getUser(req.userId);
   if (!u) return bad(res, "Account not found.", 401);
-  res.json({ user: publicUser(u), features: { ai: await isAiEnabled() } });
+  res.json({ user: publicUser(u), features: { ai: await isAiEnabled(), ads: (await getSettings()).ads_off !== "1" } });
 }));
 
 app.patch("/me", requireUser, wrap(async (req, res) => {
@@ -640,6 +641,16 @@ app.post("/admin/confirm-email", requireAdmin, wrap(async (req, res) => {
     if (e.code === "auth/user-not-found" || e.errorInfo?.code === "auth/user-not-found") return bad(res, "No sign-up was found for this email.", 404);
     throw e;
   }
+}));
+
+// Android app settings the admin can change without a new release.
+app.get("/admin/app", requireAdmin, wrap(async (req, res) => {
+  res.json({ adsEnabled: (await getSettings()).ads_off !== "1" });
+}));
+app.put("/admin/app", requireAdmin, wrap(async (req, res) => {
+  if (typeof req.body?.adsEnabled !== "boolean") return bad(res, "Nothing to change.");
+  await saveSettings({ ads_off: req.body.adsEnabled ? null : "1" });
+  res.json({ adsEnabled: req.body.adsEnabled });
 }));
 
 app.delete("/admin/usage", requireAdmin, wrap(async (req, res) => {

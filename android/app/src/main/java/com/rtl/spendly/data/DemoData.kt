@@ -16,7 +16,7 @@ class DemoInterceptor : Interceptor {
         val req = chain.request()
         val path = req.url.encodedPath
         val body = when {
-            path == "/me" -> JSONObject().put("user", user()).put("features", JSONObject().put("ai", true))
+            path == "/me" -> JSONObject().put("user", user()).put("features", JSONObject().put("ai", true).put("ads", true))
             path == "/categories" -> JSONObject().put("categories", JSONArray(CATS.mapIndexed { i, c -> JSONObject().put("id", i + 1).put("name", c[0]).put("icon", c[1]).put("color", c[2]).put("archived", false) }))
             path == "/overview" -> overview()
             path == "/insights" -> insights()
