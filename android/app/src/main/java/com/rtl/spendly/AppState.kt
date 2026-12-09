@@ -91,7 +91,7 @@ class AppState(app: Application) : AndroidViewModel(app) {
         phase = if (u.onboarded) Phase.Ready else Phase.Onboarding
     }
 
-    fun setUser(u: User) = applyUser(u)
+    fun replaceUser(u: User) = applyUser(u)
 
     suspend fun loadCategories() {
         runCatching { categories = api.categories() }
