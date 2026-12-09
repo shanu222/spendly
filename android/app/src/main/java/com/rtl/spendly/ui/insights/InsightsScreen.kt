@@ -87,6 +87,7 @@ fun InsightsScreen(openAsk: () -> Unit) {
                     } else {
                         item { Brief(data, month) }
                         item { Stats(data) }
+                        item { com.rtl.spendly.ads.NativeAdCard(com.rtl.spendly.BuildConfig.AD_INSIGHTS_NATIVE) }
                         item { ByCategory(data) }
                         item {
                             Panel {

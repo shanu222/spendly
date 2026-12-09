@@ -21,12 +21,17 @@ android {
         applicationId = "com.rtl.spendly"
         minSdk = 26
         targetSdk = 36
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = 2
+        versionName = "1.0.1"
         buildConfigField("String", "API_URL", "\"https://spendly-production-7edbe69a.up.railway.app\"")
         buildConfigField("String", "WEB_URL", "\"https://spendly-one-rose.vercel.app\"")
         buildConfigField("String", "FIREBASE_API_KEY", "\"AIzaSyCHcaJgbuCzCpoA4S4M4eWP4u_mL3V2aQQ\"")
         buildConfigField("Boolean", "DEMO", "false")
+        // AdMob (Spendly: Expense Tracker)
+        manifestPlaceholders["admobAppId"] = "ca-app-pub-3753880887983252~4868623101"
+        buildConfigField("String", "AD_HOME_NATIVE", "\"ca-app-pub-3753880887983252/1898844838\"")
+        buildConfigField("String", "AD_INSIGHTS_NATIVE", "\"ca-app-pub-3753880887983252/3555541435\"")
+        buildConfigField("String", "AD_SPENDING_BANNER", "\"ca-app-pub-3753880887983252/6493850915\"")
         buildConfigField("String", "GOOGLE_WEB_CLIENT_ID", "\"1045396914153-4pdo1feiefdr7lv1srabr6h2g6mcfvdv.apps.googleusercontent.com\"")
     }
 
@@ -55,6 +60,11 @@ android {
             applicationIdSuffix = ".demo"
             signingConfig = signingConfigs.getByName("debug")
             buildConfigField("Boolean", "DEMO", "true")
+            // Google's sample ad units, so test runs never touch the real account.
+            manifestPlaceholders["admobAppId"] = "ca-app-pub-3940256099942544~3347511713"
+            buildConfigField("String", "AD_HOME_NATIVE", "\"ca-app-pub-3940256099942544/2247696110\"")
+            buildConfigField("String", "AD_INSIGHTS_NATIVE", "\"ca-app-pub-3940256099942544/2247696110\"")
+            buildConfigField("String", "AD_SPENDING_BANNER", "\"ca-app-pub-3940256099942544/9214589741\"")
             matchingFallbacks += "release"
         }
     }
@@ -114,5 +124,7 @@ dependencies {
     implementation("com.google.android.libraries.identity.googleid:googleid:1.1.1")
 
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
+    implementation("com.google.android.gms:play-services-ads:24.4.0")
+    implementation("com.google.android.ump:user-messaging-platform:3.2.0")
     implementation("io.coil-kt:coil-compose:2.7.0")
 }

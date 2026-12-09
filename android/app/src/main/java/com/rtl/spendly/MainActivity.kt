@@ -18,6 +18,7 @@ import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.ProcessLifecycleOwner
+import com.rtl.spendly.ads.Ads
 import com.rtl.spendly.ui.Root
 import com.rtl.spendly.ui.components.LocalApp
 import com.rtl.spendly.ui.theme.SpendlyTheme
@@ -47,6 +48,8 @@ class MainActivity : FragmentActivity() {
                 if (app.session.appLock && app.session.token != null && backgroundedAt > 0 && SystemClock.elapsedRealtime() - backgroundedAt > 30_000) locked = true
             }
         })
+
+        Ads.gatherConsent(this)
 
         setContent {
             SpendlyTheme {

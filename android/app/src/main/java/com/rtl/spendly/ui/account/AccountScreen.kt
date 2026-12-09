@@ -158,6 +158,9 @@ fun AccountScreen(openCategories: () -> Unit) {
 
         Group("About") {
             Item(Icons.Outlined.Policy, "Privacy policy", null) { open(context, "${BuildConfig.WEB_URL}/privacy") }
+            if (com.rtl.spendly.ads.Ads.privacyOptionsRequired) Item(Icons.Outlined.Policy, "Ad privacy choices", "Change how ads use your data") {
+                (context as? android.app.Activity)?.let { com.rtl.spendly.ads.Ads.showPrivacyOptions(it) }
+            }
             Item(Icons.Outlined.Info, "Spendly ${BuildConfig.VERSION_NAME}", "By Resilience Technologies Labs", onClick = null)
             Item(Icons.Outlined.DeleteForever, "Delete account", "Removes your account, expenses and receipts", danger = true) { confirmDelete = true }
         }

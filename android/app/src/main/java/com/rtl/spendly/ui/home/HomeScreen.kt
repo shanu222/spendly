@@ -112,6 +112,7 @@ fun HomeScreen(onAdd: () -> Unit, openEditor: (EditorRequest) -> Unit, goTo: (In
                 item { Hero(data, Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) }
                 item { BudgetStrip(data, Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) { goTo(PLAN_TAB) } }
                 item { Tip(insights.data, Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) { goTo(INSIGHTS_TAB) } }
+                item { com.rtl.spendly.ads.NativeAdCard(com.rtl.spendly.BuildConfig.AD_HOME_NATIVE, Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) }
                 if (data.recent.isEmpty()) {
                     item { ScanPrompt(Modifier.padding(horizontal = 16.dp, vertical = 6.dp), onAdd) }
                 }

@@ -135,6 +135,7 @@ fun SpendingScreen(openEditor: (EditorRequest) -> Unit) {
                 }
             }
 
+            com.rtl.spendly.ads.BannerAd(com.rtl.spendly.BuildConfig.AD_SPENDING_BANNER, Modifier.padding(bottom = 6.dp))
             PullToRefreshBox(isRefreshing = loader.refreshing, onRefresh = { loader.load(pull = true) }, modifier = Modifier.weight(1f)) {
                 when {
                     loader.data == null && loader.error != null -> ErrorState(loader.error!!, { loader.load() })
