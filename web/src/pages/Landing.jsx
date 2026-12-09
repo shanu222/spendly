@@ -203,7 +203,7 @@ export default function Landing() {
       <footer className="border-t border-line">
         <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-4 px-5 py-8 text-sm text-ink-3">
           <Logo />
-          <p className="flex flex-wrap items-center gap-4"><Link to="/privacy" className="hover:text-ink">Privacy</Link><span>© {new Date().getFullYear()} Spendly by Resilience Technologies Labs</span></p>
+          <p className="flex flex-wrap items-center gap-4"><Link to="/privacy" className="hover:text-ink">Privacy</Link><Link to="/terms" className="hover:text-ink">Terms</Link><span>© {new Date().getFullYear()} Spendly by Resilience Technologies Labs</span></p>
         </div>
       </footer>
     </div>
