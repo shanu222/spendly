@@ -20,8 +20,25 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "8.14.3"
-      - name: Build release APK and AAB
-        run: gradle -p android assembleRelease bundleRelease --no-daemon --stacktrace
+      - name: Build release APK, release AAB and demo APK
+        run: gradle -p android assembleRelease bundleRelease assembleDemo --no-daemon --stacktrace
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Screenshots on an emulator
+        continue-on-error: true
+        timeout-minutes: 25
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          arch: x86_64
+          target: google_apis
+          profile: pixel_7
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          script: bash android/shots.sh
       - name: Publish build output to the android-build branch
         run: |
           set -e
@@ -31,6 +48,7 @@ jobs:
           BT=$(ls -d $ANDROID_HOME/build-tools/36.* | sort -V | tail -1)
           cp "$BT/lib/apksigner.jar" "$out/"
           "$BT/zipalign" -c -P 16 -v 4 "$out"/app-release-unsigned.apk > /dev/null && echo "zipalign ok"
+          [ -d shots ] && cp -r shots "$out/" || true
           echo "${GITHUB_SHA}" > "$out/COMMIT"
           cd "$out"
           git init -q -b android-build

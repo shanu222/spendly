@@ -24,6 +24,7 @@ class Api(private val session: Session, private val onSignedOut: () -> Unit) {
         .connectTimeout(20, TimeUnit.SECONDS)
         .readTimeout(90, TimeUnit.SECONDS) // reading a receipt can take a while
         .writeTimeout(60, TimeUnit.SECONDS)
+        .apply { if (BuildConfig.DEMO) addInterceptor(DemoInterceptor()) }
         .build()
 
     private suspend fun call(method: String, path: String, body: RequestBody? = null, auth: Boolean = true): JSONObject = withContext(Dispatchers.IO) {

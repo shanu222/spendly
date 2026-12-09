@@ -160,6 +160,13 @@ private val TABS = listOf(
 private fun MainFlow() {
     val nav = rememberNavController()
     val app = LocalApp.current
+    if (com.rtl.spendly.BuildConfig.DEMO) LaunchedEffect(Unit) {
+        when (app.demoScreen) {
+            "editor" -> runCatching { app.api.expenses(com.rtl.spendly.util.thisMonth()).first() }.getOrNull()?.let { app.editor = EditorRequest.Edit(it); nav.navigate("editor") }
+            "ask" -> nav.navigate("ask")
+            "categories" -> nav.navigate("categories")
+        }
+    }
     NavHost(nav, startDestination = "tabs") {
         composable("tabs") {
             Tabs(
@@ -177,8 +184,8 @@ private fun MainFlow() {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun Tabs(openEditor: (EditorRequest) -> Unit, openAsk: () -> Unit, openCategories: () -> Unit) {
-    var tab by rememberSaveable { mutableIntStateOf(0) }
-    var adding by remember { mutableStateOf(false) }
+    var tab by rememberSaveable { mutableIntStateOf(LocalApp.current.startTab) }
+    var adding by remember { mutableStateOf(LocalApp.current.demoScreen == "add") }
     val showFab = tab == 0 || tab == 1
 
     Scaffold(

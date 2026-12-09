@@ -66,7 +66,16 @@ class AppState(app: Application) : AndroidViewModel(app) {
     val activeCategories: List<Category> get() = categories.filter { !it.archived }
     fun category(id: Long?): Category? = id?.let { i -> categories.firstOrNull { it.id == i } }
 
-    init { boot() }
+    /** Demo build: which tab or screen to open (for screenshots). */
+    var startTab = 0
+    var demoScreen: String? = null
+
+    init {
+        if (BuildConfig.DEMO) session.token = if (demoWelcome) null else "demo"
+        boot()
+    }
+
+    companion object { var demoWelcome = false }
 
     fun boot() {
         if (session.token == null) { phase = Phase.SignedOut; return }

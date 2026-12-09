@@ -32,6 +32,11 @@ class MainActivity : FragmentActivity() {
         super.onCreate(savedInstanceState)
         splash.setKeepOnScreenCondition { app.phase == Phase.Starting }
         enableEdgeToEdge()
+        if (BuildConfig.DEMO) intent.getStringExtra("screen")?.let { s ->
+            AppState.demoWelcome = s == "welcome"
+            app.startTab = listOf("home", "spending", "plan", "insights", "you").indexOf(s).coerceAtLeast(0)
+            app.demoScreen = s
+        }
         if (savedInstanceState == null && app.session.appLock && app.session.token != null) locked = true
 
         ProcessLifecycleOwner.get().lifecycle.addObserver(object : DefaultLifecycleObserver {

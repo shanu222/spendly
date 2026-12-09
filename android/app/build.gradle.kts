@@ -26,6 +26,7 @@ android {
         buildConfigField("String", "API_URL", "\"https://spendly-production-7edbe69a.up.railway.app\"")
         buildConfigField("String", "WEB_URL", "\"https://spendly-one-rose.vercel.app\"")
         buildConfigField("String", "FIREBASE_API_KEY", "\"AIzaSyCHcaJgbuCzCpoA4S4M4eWP4u_mL3V2aQQ\"")
+        buildConfigField("Boolean", "DEMO", "false")
         buildConfigField("String", "GOOGLE_WEB_CLIENT_ID", "\"1045396914153-4pdo1feiefdr7lv1srabr6h2g6mcfvdv.apps.googleusercontent.com\"")
     }
 
@@ -47,6 +48,13 @@ android {
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             if (sig("storeFile", "SPENDLY_KEYSTORE") != null) signingConfig = signingConfigs.getByName("release")
+        }
+        // Sample data for screenshots; installs next to the real app.
+        create("demo") {
+            initWith(getByName("debug"))
+            applicationIdSuffix = ".demo"
+            buildConfigField("Boolean", "DEMO", "true")
+            matchingFallbacks += "debug"
         }
     }
     compileOptions {
