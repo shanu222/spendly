@@ -10,6 +10,13 @@ const FROM = process.env.EMAIL_FROM || "Spendly <spendly@sustainablesolution360.
 const REPLY_TO = process.env.EMAIL_REPLY_TO || "";
 const APP_URL = (process.env.APP_URL || (process.env.ALLOWED_ORIGINS || "").split(",")[0] || "").trim().replace(/\/$/, "");
 
+/** The most recent sending problem, shown in the admin panel. */
+export const mailLog = { last: null };
+export function noteMailError(where, e) {
+  mailLog.last = { at: new Date().toISOString(), where, message: String(e?.message || e).slice(0, 400) };
+}
+export const mailSender = () => FROM;
+
 export async function mailReady() {
   return Boolean(KEY && APP_URL && (await getAdminAuth()));
 }
@@ -46,6 +53,23 @@ async function send(to, subject, html, text) {
     const body = await r.text().catch(() => "");
     throw new Error(`Resend ${r.status}: ${body.slice(0, 300)}`);
   }
+}
+
+export async function sendTest(to) {
+  if (!KEY) throw new Error("RESEND_API_KEY is not set on Railway.");
+  await send(
+    to,
+    "Spendly email test",
+    layout({
+      preheader: "Spendly can send email.",
+      heading: "Email is working",
+      intro: "This is a test from the Spendly admin panel. If you can read this, confirmation and password emails will reach your users too.",
+      button: "Open Spendly",
+      link: APP_URL || "https://spendly-one-rose.vercel.app",
+      outro: "No action is needed.",
+    }),
+    "This is a test from the Spendly admin panel. Email is working."
+  );
 }
 
 export async function sendVerification(email, name) {

@@ -5,7 +5,7 @@ import { migrate, pool, query, seedCategories } from "./db.js";
 import { adminConfigured, checkAdmin, limit, requireAdmin, requireUser, signAdmin, signFile, signUser, verifyFile } from "./auth.js";
 import { addKey, aiSummary, askSpendly, isAiEnabled, listKeys, readReceipt, removeKey, testKey, updateKey, writeInsights } from "./services/ai.js";
 import { firebaseEnabled, getAdminAuth, verifyIdToken } from "./services/firebase.js";
-import { mailReady, sendPasswordReset, sendVerification } from "./services/mailer.js";
+import { mailLog, mailReady, mailSender, noteMailError, sendPasswordReset, sendTest, sendVerification } from "./services/mailer.js";
 import { deleteUserFiles, r2Enabled, readFile, saveFile } from "./services/storage.js";
 import { currentMonth, goalMonthly, monthBounds, monthSummary, nextDueDate, pct, prevMonth, ruleTips } from "./services/calc.js";
 
@@ -135,6 +135,7 @@ app.post("/auth/send-verification", limit("auth-mail", 6, 15 * 60 * 1000), wrap(
     await sendVerification(fb.email, String(req.body?.name || fb.name || ""));
   } catch (e) {
     console.error("[mail] verification failed:", e.message);
+    noteMailError("Confirmation email", e);
     return res.status(503).json({ code: "fallback", error: "Unavailable" });
   }
   res.json({ ok: true });
@@ -151,6 +152,7 @@ app.post("/auth/send-reset", limit("auth-mail", 6, 15 * 60 * 1000), wrap(async (
   } catch (e) {
     if (e.code === "auth/user-not-found" || e.errorInfo?.code === "auth/user-not-found") return res.json({ ok: true });
     console.error("[mail] reset failed:", e.message);
+    noteMailError("Password reset email", e);
     return res.status(503).json({ code: "fallback", error: "Unavailable" });
   }
   res.json({ ok: true });
@@ -608,6 +610,36 @@ app.delete("/admin/users/:id", requireAdmin, wrap(async (req, res) => {
   if (!rows.length) return bad(res, "User not found.", 404);
   await removeFirebaseUser(rows[0].firebase_uid);
   res.json({ ok: true });
+}));
+
+// Email: status, a test send, and confirming a sign-up by hand when the email doesn't arrive.
+app.get("/admin/mail", requireAdmin, wrap(async (req, res) => {
+  res.json({ ready: await mailReady(), resendKey: Boolean(process.env.RESEND_API_KEY), firebaseAdmin: Boolean(await getAdminAuth()), from: mailSender(), last: mailLog.last });
+}));
+app.post("/admin/mail/test", requireAdmin, limit("admin-mail", 10, 10 * 60 * 1000), wrap(async (req, res) => {
+  const to = String(req.body?.to || "").trim();
+  if (!/^\S+@\S+\.\S+$/.test(to)) return bad(res, "Enter a valid email address.");
+  try {
+    await sendTest(to);
+    res.json({ ok: true });
+  } catch (e) {
+    noteMailError("Test email", e);
+    res.status(502).json({ error: e.message });
+  }
+}));
+app.post("/admin/confirm-email", requireAdmin, wrap(async (req, res) => {
+  const email = String(req.body?.email || "").trim().toLowerCase();
+  if (!email) return bad(res, "Enter the email address.");
+  const auth = await getAdminAuth();
+  if (!auth) return bad(res, "FIREBASE_SERVICE_ACCOUNT is not set on Railway, so emails can't be confirmed from here.", 503);
+  try {
+    const u = await auth.getUserByEmail(email);
+    if (!u.emailVerified) await auth.updateUser(u.uid, { emailVerified: true });
+    res.json({ ok: true, already: u.emailVerified, name: u.displayName || "" });
+  } catch (e) {
+    if (e.code === "auth/user-not-found" || e.errorInfo?.code === "auth/user-not-found") return bad(res, "No sign-up was found for this email.", 404);
+    throw e;
+  }
 }));
 
 app.delete("/admin/usage", requireAdmin, wrap(async (req, res) => {

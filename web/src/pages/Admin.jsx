@@ -1,4 +1,4 @@
-import { BarChart3, Ban, Bot, CheckCircle2, Loader2, LogOut, RotateCcw, Search, Trash2, Users, XCircle } from "lucide-react";
+import { BarChart3, Ban, Bot, Mail, MailCheck, CheckCircle2, Loader2, LogOut, RotateCcw, Search, Trash2, Users, XCircle } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { Field, Logo, Sheet, Skeleton } from "../components/ui";
 import { api } from "../lib/api";
@@ -315,7 +315,92 @@ function AiTab({ call }) {
   );
 }
 
-const TABS = [["overview", "Overview", BarChart3], ["users", "Users", Users], ["ai", "AI settings", Bot]];
+function EmailTab({ call }) {
+  const toast = useToast();
+  const [s, setS] = useState(null);
+  const [to, setTo] = useState("");
+  const [testing, setTesting] = useState(false);
+  const [testErr, setTestErr] = useState("");
+  const [email, setEmail] = useState("");
+  const [confirming, setConfirming] = useState(false);
+  const load = useCallback(() => call("/admin/mail").then(setS).catch(() => {}), [call]);
+  useEffect(() => { load(); }, [load]);
+
+  async function test(e) {
+    e.preventDefault();
+    setTesting(true); setTestErr("");
+    try {
+      await call("/admin/mail/test", { method: "POST", body: { to } });
+      toast(`Test email sent to ${to}. Check the inbox and Spam.`);
+    } catch (x) {
+      setTestErr(x.message);
+    } finally {
+      setTesting(false); load();
+    }
+  }
+  async function confirmEmail(e) {
+    e.preventDefault();
+    setConfirming(true);
+    try {
+      const r = await call("/admin/confirm-email", { method: "POST", body: { email } });
+      toast(r.already ? `${email} was already confirmed` : `${email} is confirmed. They can now tap "I've confirmed my email" or sign in.`);
+      setEmail("");
+    } catch (x) {
+      toast(x.message);
+    } finally {
+      setConfirming(false);
+    }
+  }
+
+  const Row = ({ ok, label, value }) => (
+    <li className="flex items-start gap-2.5 py-2">
+      {ok ? <CheckCircle2 size={18} className="mt-0.5 shrink-0 text-brand-600" /> : <XCircle size={18} className="mt-0.5 shrink-0 text-rose-600" />}
+      <div><p className="font-semibold">{label}</p>{value && <p className="text-sm text-ink-3">{value}</p>}</div>
+    </li>
+  );
+
+  return (
+    <div className="grid gap-5 lg:grid-cols-2">
+      <section className="card p-5">
+        <h2 className="flex items-center gap-2 text-base font-bold"><Mail size={18} /> Email sending</h2>
+        {!s ? <Skeleton className="mt-4 h-24" /> : (
+          <>
+            <ul className="mt-2 divide-y divide-line">
+              <Row ok={s.resendKey} label="Resend API key" value={s.resendKey ? "Set on Railway" : "Add RESEND_API_KEY on Railway"} />
+              <Row ok={s.firebaseAdmin} label="Firebase service account" value={s.firebaseAdmin ? "Set on Railway" : "Add FIREBASE_SERVICE_ACCOUNT on Railway"} />
+              <Row ok={!s.last} label="Sender" value={s.from} />
+            </ul>
+            {s.last && (
+              <div className="mt-3 rounded-xl bg-rose-50 p-3 text-sm text-rose-800">
+                <p className="font-semibold">Last problem: {s.last.where}, {new Date(s.last.at).toLocaleString()}</p>
+                <p className="mt-1 break-words font-mono text-xs">{s.last.message}</p>
+              </div>
+            )}
+            <form onSubmit={test} className="mt-4">
+              <Field label="Send a test email to">
+                <div className="flex gap-2">
+                  <input type="email" className="input" value={to} onChange={(e) => setTo(e.target.value)} placeholder="you@gmail.com" required />
+                  <button className="btn-primary shrink-0" disabled={testing}>{testing && <Loader2 size={16} className="animate-spin" />} Send test</button>
+                </div>
+              </Field>
+              {testErr && <p className="mt-2 break-words rounded-xl bg-rose-50 p-3 font-mono text-xs text-rose-800">{testErr}</p>}
+            </form>
+          </>
+        )}
+      </section>
+      <section className="card p-5">
+        <h2 className="flex items-center gap-2 text-base font-bold"><MailCheck size={18} /> Confirm a user's email</h2>
+        <p className="mt-2 text-sm text-ink-3">If someone signed up with email and the confirmation email didn't reach them, confirm their address here. They can then tap "I've confirmed my email" or sign in normally.</p>
+        <form onSubmit={confirmEmail} className="mt-4 flex gap-2">
+          <input type="email" className="input" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="Email they signed up with" required aria-label="Email to confirm" />
+          <button className="btn-primary shrink-0" disabled={confirming}>{confirming && <Loader2 size={16} className="animate-spin" />} Confirm</button>
+        </form>
+      </section>
+    </div>
+  );
+}
+
+const TABS = [["overview", "Overview", BarChart3], ["users", "Users", Users], ["ai", "AI settings", Bot], ["email", "Email", Mail]];
 
 export default function Admin() {
   useNoIndex();
@@ -353,6 +438,7 @@ export default function Admin() {
         {tab === "overview" && <Overview call={call} />}
         {tab === "users" && <UsersTab call={call} />}
         {tab === "ai" && <AiTab call={call} />}
+        {tab === "email" && <EmailTab call={call} />}
       </main>
     </div>
   );
