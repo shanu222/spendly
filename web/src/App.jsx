@@ -11,6 +11,7 @@ import Goals from "./pages/Goals";
 import Insights from "./pages/Insights";
 import Landing from "./pages/Landing";
 import Onboarding from "./pages/Onboarding";
+import Privacy from "./pages/Privacy";
 import Settings from "./pages/Settings";
 import Transactions from "./pages/Transactions";
 
@@ -49,6 +50,8 @@ export default function App() {
         <Route path="bills" element={<Bills />} />
         <Route path="settings" element={<Settings />} />
       </Route>
+      <Route path="/privacy" element={<Privacy />} />
+      <Route path="/delete-account" element={<Navigate to="/privacy#delete" replace />} />
       <Route path="/admin" element={<Admin />} />
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>
