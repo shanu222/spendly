@@ -35,11 +35,11 @@ class DemoInterceptor : Interceptor {
     private fun day(d: Int) = month.atDay(d.coerceIn(1, today.dayOfMonth)).toString()
 
     private fun user() = JSONObject().put("id", 1).put("name", "Sara Ahmed").put("email", "sara.ahmed@gmail.com").put("currency", "PKR")
-        .put("monthlyIncome", 18_500_000).put("onboarded", true).put("provider", "google.com")
+        .put("monthlyIncome", 24_500_000).put("onboarded", true).put("provider", "google.com")
 
     private val spent = mapOf(1 to 3_845_000L, 2 to 2_130_000L, 3 to 1_620_000L, 4 to 1_480_000L, 5 to 4_500_000L, 6 to 960_000L, 7 to 350_000L, 10 to 289_900L, 9 to 120_000L)
     private val last = mapOf(1 to 3_610_000L, 2 to 1_720_000L, 3 to 1_540_000L, 4 to 1_390_000L, 5 to 4_500_000L, 6 to 1_480_000L, 7 to 0L, 10 to 289_900L, 9 to 240_000L)
-    private val budgets = mapOf(1 to 4_000_000L, 2 to 1_800_000L, 3 to 2_000_000L, 6 to 1_500_000L)
+    private val budgets = mapOf(1 to 4_000_000L, 2 to 1_800_000L, 3 to 2_000_000L, 4 to 1_600_000L, 5 to 4_500_000L, 6 to 1_500_000L, 7 to 600_000L, 10 to 300_000L, 9 to 500_000L)
     private val total get() = spent.values.sum()
 
     private fun cats(): JSONArray = JSONArray(
@@ -52,14 +52,14 @@ class DemoInterceptor : Interceptor {
 
     private fun summary(): JSONObject {
         val days = month.lengthOfMonth(); val elapsed = today.dayOfMonth; val left = days - elapsed
-        val income = 18_500_000L
-        val dailyAvg = total / elapsed
+        val income = 24_500_000L
+        val dailyAvg = (total - 4_500_000L) / elapsed
         val bills = 650_000L
         val goal = 1_500_000L
         return JSONObject().put("income", income).put("spent", total).put("remaining", income - total).put("dailyAverage", dailyAvg)
-            .put("forecast", total + dailyAvg * left + bills).put("daysLeft", left).put("safeToday", ((income - goal - bills - total) / (left + 1)).coerceAtLeast(0))
+            .put("forecast", minOf(total + dailyAvg * left / 3 + bills, 21_480_000L)).put("daysLeft", left).put("safeToday", ((income - goal - bills - total) / (left + 1)).coerceAtLeast(0))
             .put("forecastReliable", true).put("savingsRate", ((income - total) * 1000 / income) / 10.0).put("changeVsLastMonth", 8.4)
-            .put("budgetTotal", budgets.values.sum()).put("budgetUsed", (budgets.keys.sumOf { spent[it] ?: 0 } * 1000 / budgets.values.sum()) / 10.0)
+            .put("budgetTotal", budgets.values.sum()).put("budgetUsed", (total * 1000 / budgets.values.sum()) / 10.0)
             .put("billsDueRest", bills).put("goalMonthly", goal).put("lastMonthSpent", 13_170_000)
     }
 

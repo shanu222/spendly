@@ -33,7 +33,7 @@ class MainActivity : FragmentActivity() {
         splash.setKeepOnScreenCondition { app.phase == Phase.Starting }
         enableEdgeToEdge()
         if (BuildConfig.DEMO) intent.getStringExtra("screen")?.let { s ->
-            AppState.demoWelcome = s == "welcome"
+            AppState.demoWelcome = s == "welcome" || s == "signin"
             app.startTab = listOf("home", "spending", "plan", "insights", "you").indexOf(s).coerceAtLeast(0)
             app.demoScreen = s
         }

@@ -91,7 +91,7 @@ private enum class View { Welcome, SignIn, SignUp, Verify, Reset, ResetSent }
 @Composable
 fun AuthFlow() {
     val app = LocalApp.current
-    var view by rememberSaveable { mutableStateOf(if (app.pendingEmail != null) View.Verify else View.Welcome) }
+    var view by rememberSaveable { mutableStateOf(if (app.pendingEmail != null) View.Verify else if (app.demoScreen == "signin") View.SignIn else View.Welcome) }
     var email by rememberSaveable { mutableStateOf(app.pendingEmail ?: "") }
     var busy by remember { mutableStateOf("") }
     var error by remember { mutableStateOf<String?>(null) }

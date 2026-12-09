@@ -13,6 +13,9 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.windowInsetsTopHeight
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -225,6 +228,8 @@ private fun Tabs(openEditor: (EditorRequest) -> Unit, openAsk: () -> Unit, openC
                 3 -> InsightsScreen(openAsk = openAsk)
                 else -> AccountScreen(openCategories = openCategories)
             }
+            // Keeps scrolled content from running under the status bar icons.
+            Box(Modifier.fillMaxWidth().windowInsetsTopHeight(WindowInsets.statusBars).background(MaterialTheme.colorScheme.background.copy(alpha = 0.96f)))
         }
     }
 

@@ -81,12 +81,13 @@ class AppState(app: Application) : AndroidViewModel(app) {
         if (session.token == null) { phase = Phase.SignedOut; return }
         if (session.billReminders) BillReminders.schedule(getApplication())
         session.cachedUser?.let { applyUser(it) }
+        viewModelScope.launch { loadCategories() }
         viewModelScope.launch {
             try {
                 val (u, ai) = api.me()
                 aiEnabled = ai
                 applyUser(u)
-                loadCategories()
+                if (categories.isEmpty()) loadCategories()
             } catch (e: ApiException) {
                 if (session.token == null) return@launch
                 if (user == null) phase = Phase.Offline

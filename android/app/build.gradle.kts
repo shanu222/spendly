@@ -51,10 +51,11 @@ android {
         }
         // Sample data for screenshots; installs next to the real app.
         create("demo") {
-            initWith(getByName("debug"))
+            initWith(getByName("release"))
             applicationIdSuffix = ".demo"
+            signingConfig = signingConfigs.getByName("debug")
             buildConfigField("Boolean", "DEMO", "true")
-            matchingFallbacks += "debug"
+            matchingFallbacks += "release"
         }
     }
     compileOptions {

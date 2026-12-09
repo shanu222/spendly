@@ -201,7 +201,7 @@ private fun ByCategory(data: Insights) {
                 CategoryBadge(c.icon, c.color, 32.dp)
                 Spacer(Modifier.width(10.dp))
                 Text(c.name, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                if (d != null) Text("${if (d > 0) "+" else ""}$d%", style = MaterialTheme.typography.labelSmall, color = if (d > 0) extra.bad else extra.good, modifier = Modifier.padding(end = 8.dp))
+                if (d != null && d != 0) Text("${if (d > 0) "+" else ""}$d%", style = MaterialTheme.typography.labelSmall, color = if (d > 0) extra.bad else extra.good, modifier = Modifier.padding(end = 8.dp))
                 Amount(c.spent, style = MaterialTheme.typography.titleSmall)
                 Text(" ${c.share.roundToInt()}%", style = MaterialTheme.typography.labelSmall, color = extra.ink3, modifier = Modifier.width(40.dp))
             }
