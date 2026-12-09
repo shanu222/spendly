@@ -1,0 +1,13 @@
+name: android-probe
+on:
+  push:
+    paths: [".github/workflows/android-probe.yml"]
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          curl -s "https://www.googleapis.com/identitytoolkit/v3/relyingparty/getProjectConfig?key=AIzaSyCHcaJgbuCzCpoA4S4M4eWP4u_mL3V2aQQ" | tee cfg.json
+          ls $ANDROID_HOME/build-tools $ANDROID_HOME/platforms
+      - uses: actions/upload-artifact@v4
+        with: { name: cfg, path: cfg.json }
