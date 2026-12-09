@@ -29,6 +29,13 @@ export default function Auth({ mode }) {
   const [view, setView] = useState("form"); // form | verify | reset | reset-sent
 
   useEffect(() => { setErr(""); setView("form"); }, [mode]);
+  // Why the last session ended (expired, suspended or removed account).
+  useEffect(() => {
+    try {
+      const n = sessionStorage.getItem("spendly-notice");
+      if (n) { setErr(n); sessionStorage.removeItem("spendly-notice"); }
+    } catch { /* ignore */ }
+  }, []);
 
   async function finish(user, name) {
     const idToken = await user.getIdToken(true);

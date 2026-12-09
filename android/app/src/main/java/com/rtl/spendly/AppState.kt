@@ -40,7 +40,7 @@ private const val USE_GOOGLE = "This email is registered with Google. Please use
 
 class AppState(app: Application) : AndroidViewModel(app) {
     val session = Session(app)
-    val api = Api(session) { viewModelScope.launch(Dispatchers.Main) { toSignedOut() } }
+    val api = Api(session) { msg -> viewModelScope.launch(Dispatchers.Main) { if (phase != Phase.SignedOut) { toSignedOut(); toast(msg) } } }
     private val firebase = FirebaseAuth(app, api.http)
 
     var phase by mutableStateOf(Phase.Starting)
@@ -108,6 +108,28 @@ class AppState(app: Application) : AndroidViewModel(app) {
     }
 
     fun refresh() { version++ }
+
+    private var lastSync = android.os.SystemClock.elapsedRealtime()
+
+    /**
+     * Coming back to the app: pick up anything changed elsewhere (on the web app or by an administrator),
+     * such as profile, categories, AI being switched on or off, or the account being suspended.
+     */
+    fun onForeground() {
+        if (session.token == null || (phase != Phase.Ready && phase != Phase.Onboarding)) return
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (now - lastSync < 20_000) return
+        lastSync = now
+        viewModelScope.launch {
+            try {
+                val (u, ai) = api.me()
+                aiEnabled = ai
+                applyUser(u)
+                loadCategories()
+                version++
+            } catch (_: ApiException) { }
+        }
+    }
 
     fun toggleHideAmounts() { hideAmounts = !hideAmounts; session.hideAmounts = hideAmounts }
 

@@ -32,6 +32,24 @@ export function SessionProvider({ children }) {
   }, [loadCategories]);
 
   useEffect(() => { load(); }, [load]);
+  // Coming back to the tab: pick up changes made in the Android app or by an administrator.
+  useEffect(() => {
+    let last = Date.now();
+    const onShow = async () => {
+      if (document.visibilityState !== "visible" || !getToken() || Date.now() - last < 20000) return;
+      last = Date.now();
+      try {
+        const r = await api("/me");
+        setUser(r.user);
+        setFeatures(r.features || {});
+        await loadCategories();
+        setVersion((v) => v + 1);
+      } catch { /* a 401 signs out through the logout event */ }
+    };
+    document.addEventListener("visibilitychange", onShow);
+    window.addEventListener("focus", onShow);
+    return () => { document.removeEventListener("visibilitychange", onShow); window.removeEventListener("focus", onShow); };
+  }, [loadCategories]);
   useEffect(() => {
     const out = () => { setUser(null); setCategories([]); };
     window.addEventListener("spendly:logout", out);

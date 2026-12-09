@@ -16,7 +16,7 @@ import java.util.concurrent.TimeUnit
 class ApiException(message: String, val status: Int = 0, val code: String? = null) : Exception(message)
 
 /** Talks to the Spendly API (the same backend the web app uses). */
-class Api(private val session: Session, private val onSignedOut: () -> Unit) {
+class Api(private val session: Session, private val onSignedOut: (String) -> Unit) {
     private val base = BuildConfig.API_URL.trimEnd('/')
     private val json = "application/json; charset=utf-8".toMediaType()
 
@@ -42,11 +42,13 @@ class Api(private val session: Session, private val onSignedOut: () -> Unit) {
             val text = it.body?.string().orEmpty()
             val obj = runCatching { JSONObject(text) }.getOrElse { JSONObject() }
             if (!it.isSuccessful) {
+                val msg = obj.str("error") ?: "Something went wrong. Please try again."
                 if (it.code == 401 && token != null) {
+                    // Session ended, or the account was suspended or removed by an administrator.
                     session.clearAccount()
-                    onSignedOut()
+                    onSignedOut(msg)
                 }
-                throw ApiException(obj.str("error") ?: "Something went wrong. Please try again.", it.code, obj.str("code"))
+                throw ApiException(msg, it.code, obj.str("code"))
             }
             obj
         }

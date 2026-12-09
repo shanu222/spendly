@@ -30,7 +30,7 @@ class BillReminderWorker(context: Context, params: WorkerParameters) : Coroutine
     override suspend fun doWork(): Result {
         val session = Session(applicationContext)
         if (session.token == null || !session.billReminders) return Result.success()
-        val api = Api(session) {}
+        val api = Api(session) { }
         val bills = try { api.bills() } catch (e: Exception) { return Result.retry() }
         val currency = session.cachedUser?.currency ?: "PKR"
         val canNotify = Build.VERSION.SDK_INT < 33 ||

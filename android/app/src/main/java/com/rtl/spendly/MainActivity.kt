@@ -42,6 +42,7 @@ class MainActivity : FragmentActivity() {
         ProcessLifecycleOwner.get().lifecycle.addObserver(object : DefaultLifecycleObserver {
             override fun onStop(owner: LifecycleOwner) { backgroundedAt = SystemClock.elapsedRealtime() }
             override fun onStart(owner: LifecycleOwner) {
+                app.onForeground()
                 // Ask again after 30 seconds away.
                 if (app.session.appLock && app.session.token != null && backgroundedAt > 0 && SystemClock.elapsedRealtime() - backgroundedAt > 30_000) locked = true
             }

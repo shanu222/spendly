@@ -26,7 +26,11 @@ export async function api(path, { method = "GET", body, form, raw, token: tokenO
   if (raw) return res;
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
-    if (res.status === 401 && token && tokenOverride === undefined) { setToken(null); window.dispatchEvent(new Event("spendly:logout")); }
+    if (res.status === 401 && token && tokenOverride === undefined) {
+      setToken(null);
+      try { sessionStorage.setItem("spendly-notice", data.error || ""); } catch { /* ignore */ }
+      window.dispatchEvent(new Event("spendly:logout"));
+    }
     throw new ApiError(data.error || "Something went wrong.", res.status);
   }
   return data;
